@@ -101,7 +101,8 @@ export class AdminController {
   @Get("messages")
   messages(@Headers("x-admin-token") adminToken?: string) {
     this.ensureAdmin(adminToken);
-    return this.store.messages;
+    // Delivery details only. Contents are encrypted, and messages from before encryption stay private too.
+    return this.store.messages.map(({ encryptedContent: _content, fileName: _name, nonce: _nonce, ...details }) => details);
   }
 
   @Get("communities")

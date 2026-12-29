@@ -129,8 +129,8 @@ test("password reset needs the one-time code, limits guesses, and signs out ever
 test("users cannot read or act on other people's chats, messages or data", async () => {
   // Carol is not in Alice+Bob's chat.
   assert.equal((await call(t.base, "GET", `/messages/${chatAB}`, { token: cTok })).status, 403);
-  assert.equal((await call(t.base, "POST", "/messages", { token: cTok, body: { chatId: chatAB, senderId: carol, encryptedContent: "eA==" } })).status, 403);
-  assert.equal((await call(t.base, "POST", "/messages", { token: aTok, body: { chatId: chatAB, senderId: bob, encryptedContent: "eA==" } })).status, 403, "no sending as Bob");
+  assert.equal((await call(t.base, "POST", "/messages", { token: cTok, body: { chatId: chatAB, senderId: carol, encryptedContent: 'e2e1:{"v":1}' } })).status, 403);
+  assert.equal((await call(t.base, "POST", "/messages", { token: aTok, body: { chatId: chatAB, senderId: bob, encryptedContent: 'e2e1:{"v":1}' } })).status, 403, "no sending as Bob");
   assert.equal((await call(t.base, "GET", `/chats/summaries?userId=${alice}`, { token: cTok })).status, 403);
   assert.equal((await call(t.base, "PATCH", `/users/${alice}`, { token: cTok, body: { name: "Hacked" } })).status, 403);
   assert.equal((await call(t.base, "DELETE", `/users/${alice}`, { token: cTok })).status, 403);
@@ -139,7 +139,7 @@ test("users cannot read or act on other people's chats, messages or data", async
   assert.equal(mine.status, 200);
   assert.equal(mine.body.length, 0, "listing chats returns only your own");
   // Members can.
-  assert.equal((await call(t.base, "POST", "/messages", { token: aTok, body: { chatId: chatAB, senderId: alice, encryptedContent: "eA==" } })).status, 201);
+  assert.equal((await call(t.base, "POST", "/messages", { token: aTok, body: { chatId: chatAB, senderId: alice, encryptedContent: 'e2e1:{"v":1}' } })).status, 201);
   assert.equal((await call(t.base, "GET", `/messages/${chatAB}`, { token: bTok })).status, 200);
 });
 
@@ -167,7 +167,7 @@ test("uploads: login required, dangerous types refused, files private to owner a
   assert.equal(own.headers.get("x-content-type-options"), "nosniff");
   assert.match(own.headers.get("content-security-policy") ?? "", /sandbox/);
   assert.equal((await fetch(`${t.base}${path}?access_token=${bTok}`)).status, 403, "not shared yet");
-  await call(t.base, "POST", "/messages", { token: aTok, body: { chatId: chatAB, senderId: alice, encryptedContent: "eA==", messageType: "IMAGE", attachmentUrl: up.url, fileName: "photo.png", mimeType: "image/png", fileSize: 4 } });
+  await call(t.base, "POST", "/messages", { token: aTok, body: { chatId: chatAB, senderId: alice, encryptedContent: 'e2e1:{"v":1}', messageType: "IMAGE", attachmentUrl: up.url, fileName: "photo.png", mimeType: "image/png", fileSize: 4 } });
   assert.equal((await fetch(`${t.base}${path}?access_token=${bTok}`)).status, 200, "chat member after sharing");
   assert.equal((await fetch(`${t.base}${path}?access_token=${cTok}`)).status, 403, "still not a stranger's");
 
@@ -202,12 +202,12 @@ test("authentication endpoints are rate limited (429 with Retry-After)", async (
 });
 
 test("only the sender can edit a message, within 15 minutes; nobody approves their own erase request", async () => {
-  const sent = await call(t.base, "POST", "/messages", { token: aTok, body: { chatId: chatAB, senderId: alice, encryptedContent: "b3JpZ2luYWw=" } });
+  const sent = await call(t.base, "POST", "/messages", { token: aTok, body: { chatId: chatAB, senderId: alice, encryptedContent: 'e2e1:{"v":1}' } });
   const id = sent.body.id;
-  assert.equal((await call(t.base, "PATCH", `/messages/${id}`, { token: bTok, body: { encryptedContent: "aGFja2Vk" } })).status, 403, "Bob cannot rewrite Alice's message");
-  assert.equal((await call(t.base, "PATCH", `/messages/${id}`, { token: aTok, body: { encryptedContent: "ZWRpdGVk" } })).status, 200);
+  assert.equal((await call(t.base, "PATCH", `/messages/${id}`, { token: bTok, body: { encryptedContent: 'e2e1:{"v":1}' } })).status, 403, "Bob cannot rewrite Alice's message");
+  assert.equal((await call(t.base, "PATCH", `/messages/${id}`, { token: aTok, body: { encryptedContent: 'e2e1:{"v":1}' } })).status, 200);
   t.store.messages.find((m) => m.id === id)!.createdAt = new Date(Date.now() - 16 * 60_000).toISOString();
-  assert.equal((await call(t.base, "PATCH", `/messages/${id}`, { token: aTok, body: { encryptedContent: "bGF0ZQ==" } })).status, 403, "edit window closed");
+  assert.equal((await call(t.base, "PATCH", `/messages/${id}`, { token: aTok, body: { encryptedContent: 'e2e1:{"v":1}' } })).status, 403, "edit window closed");
 
   const req = await call(t.base, "POST", "/messages/delete-requests", { token: aTok, body: { chatId: chatAB, requestedBy: alice } });
   assert.ok([400, 403].includes((await call(t.base, "POST", `/messages/delete-requests/${req.body.id}/approve`, { token: aTok, body: { userId: alice } })).status), "requester cannot approve");
@@ -218,7 +218,7 @@ test("blocking stops messages (both ways) and only the owner manages their block
   const dan = t.createUser("Dan", "9400000020", "dan-pass-123");
   const dTok = t.tokenFor(dan);
   const chatAD = t.store.createOneToOneChat(alice, dan).id;
-  const say = (token: string, senderId: string) => call(t.base, "POST", "/messages", { token, body: { chatId: chatAD, senderId, encryptedContent: "aGk=" } });
+  const say = (token: string, senderId: string) => call(t.base, "POST", "/messages", { token, body: { chatId: chatAD, senderId, encryptedContent: 'e2e1:{"v":1}' } });
   assert.equal((await say(dTok, dan)).status, 201);
   assert.equal((await call(t.base, "POST", `/users/${alice}/blocks`, { token: dTok, body: { targetId: dan } })).status, 403, "Dan cannot edit Alice's block list");
   assert.equal((await call(t.base, "POST", `/users/${alice}/blocks`, { token: aTok, body: { targetId: dan } })).status, 200);

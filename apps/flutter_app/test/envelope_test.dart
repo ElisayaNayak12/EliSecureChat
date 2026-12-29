@@ -56,13 +56,13 @@ void main() {
     final b = s['b'] as Map<String, dynamic>;
     final code = safetyCode(
       userA: a['userId'] as String,
-      keysA: (a['signingKeys'] as List).cast<String>(),
+      keysA: (a['devices'] as List).cast<String>(),
       userB: b['userId'] as String,
-      keysB: (b['signingKeys'] as List).cast<String>(),
+      keysB: (b['devices'] as List).cast<String>(),
     );
     expect(code, s['code']);
     // Order of the two users does not matter.
-    expect(safetyCode(userA: b['userId'] as String, keysA: (b['signingKeys'] as List).cast<String>(), userB: a['userId'] as String, keysB: (a['signingKeys'] as List).cast<String>()), s['code']);
+    expect(safetyCode(userA: b['userId'] as String, keysA: (b['devices'] as List).cast<String>(), userB: a['userId'] as String, keysB: (a['devices'] as List).cast<String>()), s['code']);
   });
 
   test('Dart round trip, and device keys survive storage', () {
@@ -95,16 +95,16 @@ void main() {
       for (final text in ['Hello from the Flutter app', 'Unicode ✓ नमस्ते 👋 "quotes" \\ /slash/'])
         {'plaintext': text, 'content': encryptEnvelope(plaintext: text, chatId: dartChat, senderId: dartSender, sender: sender, recipients: recipients)},
     ];
-    final keysA = [sender.signingKey];
-    final keysB = [nr['signingKey'] as String];
+    final keysB = [recipients[0].fingerprint];
+    final keysA = [recipients[1].fingerprint];
     final out = {
       'chatId': dartChat,
       'senderId': dartSender,
       'senderSigningKey': sender.signingKey,
       'messages': messages,
       'safety': {
-        'a': {'userId': dartSender, 'signingKeys': keysA},
-        'b': {'userId': 'user-node', 'signingKeys': keysB},
+        'a': {'userId': dartSender, 'devices': keysA},
+        'b': {'userId': 'user-node', 'devices': keysB},
         'code': safetyCode(userA: dartSender, keysA: keysA, userB: 'user-node', keysB: keysB),
       },
     };

@@ -64,10 +64,10 @@ test("private keys cannot be exported", async () => {
 });
 
 test("safety codes match on both sides and change when a key changes", async () => {
-  const a = { userId: "alice", signingKeys: ["k1", "k2"] };
-  const b = { userId: "bob", signingKeys: ["k3"] };
+  const a = { userId: "alice", devices: ["k1", "k2"] };
+  const b = { userId: "bob", devices: ["k3"] };
   const ab = await safetyCode(a, b);
-  assert.equal(ab, await safetyCode(b, { userId: "alice", signingKeys: ["k2", "k1"] }));
+  assert.equal(ab, await safetyCode(b, { userId: "alice", devices: ["k2", "k1"] }));
   assert.match(ab, /^(\d{5} ){11}\d{5}$/);
-  assert.notEqual(ab, await safetyCode(a, { userId: "bob", signingKeys: ["k4"] }));
+  assert.notEqual(ab, await safetyCode(a, { userId: "bob", devices: ["k4"] }));
 });

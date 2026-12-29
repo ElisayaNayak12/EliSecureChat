@@ -12,7 +12,7 @@ export const THEMES = ["system", "light", "dark"] as const;
 /** The 5 app designs users can switch between (Settings > Appearance). */
 export const DESIGNS = ["verdant", "indigo", "emerald", "ocean", "midnight"] as const;
 export const ACCENTS = ["leaf", "indigo", "clay", "ocean", "rose"] as const;
-export const WALLPAPERS = ["botanical", "aurora", "marble", "sunset", "midnight-glow", "linen", "waves", "indigo-mesh", "rose-silk", "minimal"] as const;
+export const WALLPAPERS = ["botanical", "aurora", "marble", "sunset", "midnight-glow", "linen", "waves", "indigo-mesh", "rose-silk", "minimal", "private-pattern"] as const;
 export const BUBBLES = ["rounded", "compact"] as const;
 
 export type TextSize = (typeof TEXT_SIZES)[number];

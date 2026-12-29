@@ -61,3 +61,14 @@ test("devices inactive for 30 days stop receiving message keys", async () => {
   assert.equal(keys.body.find((k: { deviceId: string }) => k.deviceId === "bob-old-tablet-1").revoked, true);
   assert.equal(keys.body.find((k: { deviceId: string }) => k.deviceId === "bob-phone-00001").revoked, false);
 });
+
+test("a device may add a signed post-quantum key once; after that it never changes", async () => {
+  const base = { deviceId: "alice-pq-laptop", agreementKey: await pubKey("ECDH"), signingKey: await pubKey("ECDSA") };
+  const kem = (n: number) => ({ kemKey: Buffer.alloc(1184, n).toString("base64"), kemSig: Buffer.alloc(64, 1).toString("base64") });
+  const register = (extra: object) => call(t.base, "POST", "/keys/devices", { token: aTok, body: { ...base, ...extra } });
+  assert.equal((await register({})).status, 200);
+  assert.equal((await register({ kemKey: "AAAA", kemSig: "AAAA" })).status, 400);
+  assert.equal((await register(kem(1))).body.kemKey, kem(1).kemKey);
+  assert.equal((await register(kem(2))).status, 409);
+  assert.equal((await register({})).status, 409, "dropping it would be a silent downgrade");
+});

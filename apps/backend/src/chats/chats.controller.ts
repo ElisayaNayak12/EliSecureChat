@@ -53,7 +53,9 @@ export class ChatsController {
     if (!Array.isArray(dto.memberIds) || !dto.memberIds.includes(me.userId)) throw new ForbiddenException("You can only create chats you are a member of.");
     const unknown = dto.memberIds.filter((id) => !this.store.users.some((u) => u.id === id));
     if (unknown.length) throw new BadRequestException("UNKNOWN_MEMBER");
-    if (dto.type === "ONE_TO_ONE" && dto.memberIds.length === 2) {
+    if (dto.type === "ONE_TO_ONE") {
+      if (new Set(dto.memberIds).size !== 2 || dto.memberIds.length !== 2) throw new BadRequestException("ONE_TO_ONE_NEEDS_TWO_PEOPLE");
+      if (this.store.isBlockedBetween(dto.memberIds[0], dto.memberIds[1])) throw new ForbiddenException("BLOCKED");
       return this.store.createOneToOneChat(dto.memberIds[0], dto.memberIds[1]);
     }
 
@@ -61,9 +63,9 @@ export class ChatsController {
       id: randomUUID(),
       type: dto.type,
       title: dto.title,
-      memberIds: dto.memberIds,
+      memberIds: [...new Set(dto.memberIds)],
       createdAt: new Date().toISOString(),
-    } as const;
+    };
     this.store.chats.push(chat);
     this.store.persist();
     return chat;
@@ -98,6 +100,11 @@ export class ChatsController {
     if (!userId || !chat.memberIds.includes(userId)) {
       throw new BadRequestException("USER_NOT_IN_CHAT");
     }
+    // Deleting removes everyone's history. With someone else in the chat that takes a delete request they approve
+    // (one-to-one) or being the owner (community). "Clear chat" is the version that only affects you.
+    const community = this.store.communities.find((c) => c.chatId === chatId);
+    const alone = chat.memberIds.every((id) => id === userId || !this.store.users.some((u) => u.id === id));
+    if (!alone && community?.ownerId !== userId) throw new ForbiddenException("USE_DELETE_REQUEST");
 
     this.store.chats = this.store.chats.filter((c) => c.id !== chatId);
     this.store.messages = this.store.messages.filter((m) => m.chatId !== chatId);

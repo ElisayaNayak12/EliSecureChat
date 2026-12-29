@@ -86,6 +86,13 @@ export type Message = {
   deliveredTo: string[];
 };
 
+/** A message as shown on screen: decrypted here, with how well it is protected. */
+export type ReadableMessage = Message & {
+  plainText: string;
+  protection: "legacy" | "verified" | "unverified" | "pending" | "unreadable" | "rejected";
+  fileSecret?: { key: string; iv: string; name: string; mime: string; size: number };
+};
+
 export type DeleteRequest = {
   id: string;
   chatId: string;
@@ -169,7 +176,7 @@ export type UserPreferences = {
 
 export type DesignId = "verdant" | "indigo" | "emerald" | "ocean" | "midnight";
 export type AccentId = "leaf" | "indigo" | "clay" | "ocean" | "rose";
-export type WallpaperId = "botanical" | "aurora" | "marble" | "sunset" | "midnight-glow" | "linen" | "waves" | "indigo-mesh" | "rose-silk" | "minimal";
+export type WallpaperId = "botanical" | "aurora" | "marble" | "sunset" | "midnight-glow" | "linen" | "waves" | "indigo-mesh" | "rose-silk" | "minimal" | "private-pattern";
 export type Appearance = { design: DesignId; accent: AccentId | null; wallpaper: WallpaperId; bubbles: "rounded" | "compact" };
 
 export type PreferencesPatch = {

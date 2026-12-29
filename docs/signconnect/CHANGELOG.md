@@ -1,5 +1,33 @@
 # Changelog — SignConnect AI
 
+## 2026-12-29 — v3: security review, stronger encryption
+
+Combines this branch with the ideas from `v2-end-to-end-encryption`. Each server fix has a test in `apps/backend/test/hardening.test.ts` that failed before it.
+
+### Fixed
+- Signed-out and suspended devices kept receiving messages until they reconnected.
+- The security code ignored encryption keys, so a dishonest server could swap one unnoticed.
+- One person could delete a chat for both without approval.
+- The email that receives password-reset codes could be changed without the password.
+- Everyone online could see when any user was online.
+- `/auth/Sign-In/` avoided the strict sign-in limit, and `TRUST_PROXY=1` was ignored, so all visitors behind a proxy shared one limit.
+- Uploaded files could be re-shared or used as a photo by someone else.
+- Cleared chats and contacts came back or vanished after a restart, and a damaged data file was overwritten.
+- The well-known `admin123` password is gone. In development a random one is printed at start.
+- Dependencies with known vulnerabilities were updated.
+
+### Added
+- Encrypted photos, files and voice notes; photo location data removed.
+- Sealed call setup, and captions that never pass through the server.
+- Hybrid post-quantum encryption between browsers.
+- Contact verification, with a pause when a verified contact gets a new device.
+- "Private pattern" wallpaper, drawn from the chat's security code.
+- `npm run test:e2e`: real browsers, including a server that tries to cheat.
+
+### Changed
+- "Delete account" is now called "Deactivate", which is what it does.
+- Everyone's security code changes once with this version. **Update the web and Android apps together**, or codes won't match between them.
+
 ## 2026-11-17 — Fingerspelling recognition: spell any word in a call
 
 ### Added

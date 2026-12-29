@@ -55,6 +55,7 @@ function localAiRuntimes(): Plugin {
 export default defineConfig({
   plugins: [react(), localAiRuntimes()],
   worker: { format: "es" },
+  build: { assetsInlineLimit: 0 }, // the page's security policy blocks data: fonts and scripts
   optimizeDeps: { exclude: ["@huggingface/transformers"] },
   server: {
     port: 5173,

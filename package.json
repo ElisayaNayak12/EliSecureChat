@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "concurrently": "^9.2.1",
+    "playwright-core": "^1.66.1"
   },
   "workspaces": [
     "apps/*",
@@ -23,6 +24,8 @@
     "smoke:test": "powershell -ExecutionPolicy Bypass -File ./scripts/smoke-test.ps1",
     "realtime:test": "node ./scripts/two-user-realtime-test.mjs",
     "build:hosted": "npm run web:build && npm --workspace @secure-chat/admin run build:hosted && npm run backend:build",
-    "start:hosted": "node apps/backend/dist/main.js"
+    "start:hosted": "node apps/backend/dist/main.js",
+    "test": "npm -w @secure-chat/backend test && npm -w @secure-chat/web test",
+    "test:e2e": "npm run build:hosted && node scripts/e2e-security-test.mjs"
   }
 }

@@ -11,10 +11,11 @@ import {
 import { randomUUID } from "crypto";
 import type { Server, Socket } from "socket.io";
 import { InMemoryStore } from "../store/in-memory.store";
+import { contentProblem, ownsUpload } from "../messages/message-rules";
 import { AuthService } from "../auth/auth.service";
 import { allowedOrigins } from "../app-setup";
 import type { CallMedia, CallRecord } from "../store/models";
-import { parseProfile, parseSignal, parseTranslation } from "./call-payloads";
+import { parseSignal } from "./call-payloads";
 
 const RING_TIMEOUT_MS = Number(process.env.CALL_RING_TIMEOUT_MS ?? 45_000);
 
@@ -51,7 +52,34 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   constructor(
     @Inject(InMemoryStore) private readonly store: InMemoryStore,
     @Inject(AuthService) private readonly auth: AuthService,
-  ) {}
+  ) {
+    this.store.accessListeners.add(() => this.dropRevokedSockets());
+  }
+
+  /** A signed-out device or suspended user must stop receiving messages now, not when they next reconnect. */
+  private dropRevokedSockets() {
+    for (const ids of [...this.userSockets.values()]) {
+      for (const id of [...ids]) {
+        const client = this.sockets().get(id);
+        if (!client || this.auth.isLive(client.data.userId, client.data.sessionId)) continue;
+        client.emit("auth_error", { error: "SESSION_REVOKED" });
+        client.disconnect(true);
+      }
+    }
+  }
+
+  private sockets() {
+    // With a namespace, Nest injects the namespace itself, whose `sockets` is a Map.
+    return this.server.sockets as unknown as Map<string, Socket>;
+  }
+
+  /** Presence goes only to people who share a chat with this user or saved them as a contact, and never across a block. */
+  private tellFriends(userId: string, payload: { userId: string; online: boolean; lastSeenAt?: string }) {
+    const audience = new Set<string>([userId]);
+    for (const c of this.store.chats) if (c.memberIds.includes(userId)) for (const id of c.memberIds) audience.add(id);
+    for (const u of this.store.users) if (u.contactIds?.includes(userId)) audience.add(u.id);
+    for (const id of audience) if (id === userId || !this.store.isBlockedBetween(userId, id)) this.emitToUser(id, "presence_update", payload);
+  }
 
   /** Every socket must present a valid access token (socket.auth.token); the user comes from it, never from payloads. */
   handleConnection(client: Socket) {
@@ -74,7 +102,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     existing.add(client.id);
     this.userSockets.set(userId, existing);
     this.socketUsers.set(client.id, userId);
-    if (!wasOnline) this.server.emit("presence_update", { userId, online: true });
+    if (!wasOnline) this.tellFriends(userId, { userId, online: true });
   }
 
   /**
@@ -121,11 +149,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         user.lastSeenAt = new Date().toISOString();
         this.store.persist();
       }
-      this.server.emit("presence_update", {
-        userId,
-        online: false,
-        lastSeenAt: user?.lastSeenAt,
-      });
+      this.tellFriends(userId, { userId, online: false, lastSeenAt: user?.lastSeenAt });
     }
   }
 
@@ -245,9 +269,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   sendMessage(@MessageBody() body: SendPayload, @ConnectedSocket() client: Socket) {
     const denied = this.deny(client, body);
     if (denied) return denied;
-    if (typeof body.encryptedContent !== "string" || body.encryptedContent.length === 0 || body.encryptedContent.length > 65536) {
-      return { ok: false, error: "INVALID_CONTENT" };
-    }
+    if (typeof body.chatId !== "string") return { ok: false, error: "INVALID_PAYLOAD" };
+    const problem = contentProblem(body.encryptedContent);
+    if (problem) return { ok: false, error: problem };
+    if (body.attachmentUrl !== undefined && !ownsUpload(this.store, client.data.userId, body.attachmentUrl)) return { ok: false, error: "INVALID_ATTACHMENT" };
     if (this.store.isChatBlocked(body.chatId, body.senderId)) return { ok: false, error: "BLOCKED" };
     const chat = this.store.chats.find((c) => c.id === body.chatId);
     const onlineRecipients = (chat?.memberIds ?? [])
@@ -256,7 +281,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const message = {
       id: randomUUID(),
       chatId: body.chatId,
-      senderId: body.senderId,
+      senderId: client.data.userId as string,
       encryptedContent: body.encryptedContent,
       nonce: body.nonce,
       messageType: body.messageType ?? "TEXT",
@@ -452,7 +477,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return { ok: true };
   }
 
-  /** Relays SDP offers/answers and ICE candidates to the other participant. */
+  /** Relays sealed offers/answers and ICE candidates to the other participant. */
   @SubscribeMessage("call:signal")
   callSignal(@MessageBody() body: { callId?: string; data?: unknown }, @ConnectedSocket() client: Socket) {
     const userId = this.socketUser(client);
@@ -466,33 +491,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return { ok: true };
   }
 
-  /** Relays captions / sign translations produced ON THE SENDER DEVICE. The server never receives media. */
-  @SubscribeMessage("call:translation")
-  callTranslation(@MessageBody() body: { callId?: string; payload?: unknown }, @ConnectedSocket() client: Socket) {
+  /** Call history only: one side turned on captions or sign assistance. What was said stays between the two people. */
+  @SubscribeMessage("call:assist")
+  callAssist(@MessageBody() body: { callId?: string }, @ConnectedSocket() client: Socket) {
     const userId = this.socketUser(client);
     const call = userId ? this.liveCallFor(body?.callId, userId) : null;
-    if (!userId || !call || call.status !== "ACTIVE") return { ok: false, error: "CALL_NOT_ACTIVE" };
-    const payload = parseTranslation(body?.payload);
-    if (!payload) return { ok: false, error: "INVALID_TRANSLATION" };
+    if (!call || call.status !== "ACTIVE") return { ok: false, error: "CALL_NOT_ACTIVE" };
     if (!call.aiAssistUsed) {
       call.aiAssistUsed = true;
       this.store.persist();
     }
-    const peerId = call.participantIds.find((id) => id !== userId)!;
-    this.emitToUser(peerId, "call:translation", { callId: call.id, from: userId, payload, at: new Date().toISOString() });
-    return { ok: true };
-  }
-
-  /** Shares this participant's sign language with the other side, so each can show the right signs and previews. */
-  @SubscribeMessage("call:profile")
-  callProfile(@MessageBody() body: { callId?: string; profile?: unknown }, @ConnectedSocket() client: Socket) {
-    const userId = this.socketUser(client);
-    const call = userId ? this.liveCallFor(body?.callId, userId) : null;
-    if (!userId || !call || call.status !== "ACTIVE") return { ok: false, error: "CALL_NOT_ACTIVE" };
-    const profile = parseProfile(body?.profile);
-    if (!profile) return { ok: false, error: "INVALID_PROFILE" };
-    const peerId = call.participantIds.find((id) => id !== userId)!;
-    this.emitToUser(peerId, "call:profile", { callId: call.id, from: userId, profile });
     return { ok: true };
   }
 

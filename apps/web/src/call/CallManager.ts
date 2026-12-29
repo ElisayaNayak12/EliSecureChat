@@ -1,34 +1,30 @@
 /**
  * One-to-one WebRTC audio/video calls (SignConnect Phase 3).
  *
- * Signalling (invite/accept/SDP/ICE) goes through the backend Socket.IO gateway; media flows peer-to-peer.
- * Captions and sign translations produced on this device are relayed as small text payloads.
+ * Ringing goes through the backend Socket.IO gateway; media flows peer-to-peer. Offers and answers are sealed with the
+ * chat's end-to-end encryption and signed by the caller's device, so the server can't swap the keys inside them and
+ * listen in. Captions and sign translations use a data channel inside the call and never reach the server.
  *
  * Limitations (documented): no TURN server is configured by default, so calls between networks behind
  * strict NATs may fail; no group calls; media is protected by WebRTC's DTLS-SRTP transport encryption
  * between the two browsers (no SFU in the path), but there is no additional app-level end-to-end layer.
  */
 
-/** "deaf-deaf": both people sign; "deaf-hearing": one signs, one speaks; "standard": no sign assistance. */
-export type CallMode = "standard" | "deaf-hearing" | "deaf-deaf";
-export type CallProfile = { signLanguage: string | null; mode?: CallMode; medical?: boolean };
 import type { Socket } from "socket.io-client";
+import { parseProfile, parseTranslation, type CallProfile, type TranslationPayload } from "./captions";
+
+export type { CallMode, CallProfile, TranslationPayload } from "./captions";
+
+/** Seals and opens call setup with the chat's end-to-end encryption (see e2ee.sealCall). */
+export type CallSecurity = {
+  sealCall(chatId: string, peerId: string, value: unknown): Promise<string>;
+  openCall(chatId: string, senderId: string, sealed: string): Promise<unknown>;
+};
 
 export type CallPhase = "outgoing" | "incoming" | "connecting" | "active" | "ended";
 export type CallMedia = "AUDIO" | "VIDEO";
 export type CallPeer = { id: string; name: string; avatarUrl?: string };
 export type QualityLevel = "unknown" | "good" | "fair" | "poor";
-
-export type TranslationPayload = {
-  source: "speech" | "sign" | "typed";
-  text: string;
-  final: boolean;
-  confidence: number | null;
-  gloss?: string[];
-  language: string;
-  engine: string;
-  corrected?: boolean;
-};
 
 export type TranslationEntry = { id: string; from: "me" | "peer"; payload: TranslationPayload; at: string };
 
@@ -77,6 +73,7 @@ const END_REASONS: Record<string, string> = {
   BUSY: "They are on another call",
   MEDIA_DENIED: "Camera or microphone permission was denied",
   CONNECTION_FAILED: "Could not connect the call (network)",
+  NOT_SECURE: "Call stopped: its security check failed",
   BLOCKED: "You can't call this person (one of you has blocked the other)",
   NOT_AUTHENTICATED: "Your session expired. Please sign in again.",
 };
@@ -96,7 +93,14 @@ export class CallManager {
   private restartedIce = false;
   private attached = false;
 
-  constructor(private readonly socket: Socket) {}
+  private channel: RTCDataChannel | null = null;
+  private outbox: string[] = [];
+  private assistReported = false;
+
+  constructor(
+    private readonly socket: Socket,
+    private readonly security: CallSecurity,
+  ) {}
 
   /* ---------------- subscription ---------------- */
 
@@ -124,8 +128,6 @@ export class CallManager {
     this.socket.on("call:accepted", this.onAccepted);
     this.socket.on("call:ended", this.onEnded);
     this.socket.on("call:signal", this.onSignal);
-    this.socket.on("call:translation", this.onTranslation);
-    this.socket.on("call:profile", this.onProfile);
   }
 
   detach() {
@@ -134,8 +136,6 @@ export class CallManager {
     this.socket.off("call:accepted", this.onAccepted);
     this.socket.off("call:ended", this.onEnded);
     this.socket.off("call:signal", this.onSignal);
-    this.socket.off("call:translation", this.onTranslation);
-    this.socket.off("call:profile", this.onProfile);
     if (this.snap && this.snap.phase !== "ended") void this.hangup();
   }
 
@@ -195,10 +195,30 @@ export class CallManager {
     if (!this.snap || this.snap.callId !== callId) return;
     this.set({ phase: "connecting" });
     const pc = this.createPeerConnection();
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await this.emit("call:signal", { callId, data: { type: "offer", sdp: offer.sdp } });
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await this.sendDescription(callId, "offer", offer.sdp!);
+    } catch (err) {
+      console.error("Could not set up the call:", err);
+      void this.hangup("NOT_SECURE");
+    }
   };
+
+  private async sendDescription(callId: string, type: "offer" | "answer", sdp: string) {
+    const s = this.snap!;
+    const sealed = await this.security.sealCall(s.chatId, s.peer.id, { callId, type, sdp });
+    const res = await this.emit("call:signal", { callId, data: { type, sealed } });
+    if (!res.ok) throw new Error(res.error ?? "SIGNAL_REFUSED");
+  }
+
+  /** Accepts only a description the other person's own device signed for this exact call. */
+  private async openDescription(callId: string, type: "offer" | "answer", sealed: string | undefined): Promise<string> {
+    const s = this.snap!;
+    const d = (await this.security.openCall(s.chatId, s.peer.id, sealed ?? "")) as { callId?: string; type?: string; sdp?: string };
+    if (d.callId !== callId || d.type !== type || typeof d.sdp !== "string") throw new Error("Call setup doesn't belong to this call.");
+    return d.sdp;
+  }
 
   /* ---------------- incoming ---------------- */
 
@@ -245,6 +265,15 @@ export class CallManager {
     this.pc = pc;
     this.pendingIce = [];
     this.restartedIce = false;
+    this.outbox = [];
+    this.assistReported = false;
+    // Agreed in advance on both sides, so no extra negotiation is needed.
+    const channel = pc.createDataChannel("captions", { negotiated: true, id: 0 });
+    this.channel = channel;
+    channel.onopen = () => {
+      for (const text of this.outbox.splice(0)) channel.send(text);
+    };
+    channel.onmessage = (e) => this.onChannel(e.data);
     const local = this.snap?.localStream;
     local?.getTracks().forEach((t) => pc.addTrack(t, local));
     // Make sure we can RECEIVE video even if we only send audio.
@@ -278,18 +307,28 @@ export class CallManager {
     return pc;
   }
 
-  private onSignal = async ({ callId, data }: { callId: string; data: { type: string; sdp?: string; candidate?: RTCIceCandidateInit } }) => {
+  private onSignal = async ({ callId, data }: { callId: string; data: { type: string; sealed?: string; candidate?: RTCIceCandidateInit } }) => {
     if (!this.snap || this.snap.callId !== callId || !this.pc) return;
     const pc = this.pc;
+    let sdp = "";
+    if (data.type === "offer" || data.type === "answer") {
+      try {
+        sdp = await this.openDescription(callId, data.type, data.sealed);
+      } catch (err) {
+        console.error("Rejected call setup:", err);
+        void this.hangup("NOT_SECURE");
+        return;
+      }
+    }
     try {
       if (data.type === "offer") {
-        await pc.setRemoteDescription({ type: "offer", sdp: data.sdp });
+        await pc.setRemoteDescription({ type: "offer", sdp });
         await this.flushIce();
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        await this.emit("call:signal", { callId, data: { type: "answer", sdp: answer.sdp } });
+        await this.sendDescription(callId, "answer", answer.sdp!);
       } else if (data.type === "answer") {
-        await pc.setRemoteDescription({ type: "answer", sdp: data.sdp });
+        await pc.setRemoteDescription({ type: "answer", sdp });
         await this.flushIce();
       } else if (data.type === "ice" && data.candidate) {
         if (pc.remoteDescription) await pc.addIceCandidate(data.candidate);
@@ -376,32 +415,49 @@ export class CallManager {
   async sendTranslation(payload: TranslationPayload) {
     const s = this.snap;
     if (!s?.callId || s.phase !== "active") throw new Error("The call is not connected.");
-    const res = await this.emit("call:translation", { callId: s.callId, payload });
-    if (!res.ok) throw new Error(res.error ?? "Translation not delivered.");
+    this.sendInCall({ kind: "translation", payload });
     this.record("me", payload);
+    if (!this.assistReported) {
+      this.assistReported = true;
+      void this.emit("call:assist", { callId: s.callId }).catch(() => undefined); // call history flag only
+    }
+  }
+
+  private sendInCall(message: { kind: "translation"; payload: TranslationPayload } | { kind: "profile"; profile: CallProfile }) {
+    const text = JSON.stringify(message);
+    if (this.channel?.readyState === "open") this.channel.send(text);
+    else if (this.channel?.readyState === "connecting") this.outbox.push(text);
+    else throw new Error("The call is not connected.");
+  }
+
+  private onChannel(data: unknown) {
+    if (!this.snap || typeof data !== "string" || data.length > 20_000) return;
+    let m: { kind?: string; payload?: unknown; profile?: unknown };
+    try {
+      m = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (m?.kind === "translation") {
+      const payload = parseTranslation(m.payload);
+      if (payload) this.record("peer", payload);
+    } else if (m?.kind === "profile") {
+      const profile = parseProfile(m.profile);
+      if (profile) this.set({ peerProfile: profile });
+    }
   }
 
   /** Tells the other side which sign language this user reads (null = does not sign). */
   async sendProfile(profile: CallProfile) {
     const s = this.snap;
     if (!s?.callId || s.phase !== "active") return;
-    await this.emit("call:profile", { callId: s.callId, profile }).catch(() => undefined);
+    this.sendInCall({ kind: "profile", profile });
   }
-
-  private onProfile = ({ callId, profile }: { callId: string; profile: CallProfile }) => {
-    if (!this.snap || this.snap.callId !== callId) return;
-    this.set({ peerProfile: profile });
-  };
 
   /** Shows a local interim caption without sending it. */
   setLocalInterim(payload: TranslationPayload | undefined) {
     if (this.snap) this.set({ interim: { ...this.snap.interim, me: payload } });
   }
-
-  private onTranslation = ({ callId, payload, at }: { callId: string; payload: TranslationPayload; at: string }) => {
-    if (!this.snap || this.snap.callId !== callId) return;
-    this.record("peer", payload, at);
-  };
 
   private record(from: "me" | "peer", payload: TranslationPayload, at = new Date().toISOString()) {
     if (!this.snap) return;
@@ -430,6 +486,7 @@ export class CallManager {
     window.clearInterval(this.statsTimer);
     this.pc?.close();
     this.pc = null;
+    this.channel = null;
     this.snap?.localStream?.getTracks().forEach((t) => t.stop());
     if (this.snap) this.set({ phase: "ended", endReason: reason, error, localStream: null, remoteStream: null });
   }

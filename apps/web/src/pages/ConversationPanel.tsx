@@ -8,6 +8,9 @@ import type { WallpaperId } from "../types";
 import { WALLPAPERS } from "../theme";
 import VoiceRecorder from "../components/VoiceRecorder";
 import EncryptionInfo from "../e2ee/EncryptionInfo";
+import SecureMedia from "../e2ee/SecureMedia";
+import { e2ee } from "../e2ee/e2ee";
+import { securityPattern } from "../e2ee/pattern";
 import Avatar from "../components/Avatar";
 import {
   ArrowLeftIcon,
@@ -26,7 +29,7 @@ import {
   CheckIcon,
   CloseIcon,
 } from "../components/Icons";
-import type { ChatSummary, Message, User, DeleteRequest } from "../types";
+import type { ChatSummary, Message, ReadableMessage, User, DeleteRequest } from "../types";
 
 const MESSAGE_PAGE = 150;
 
@@ -38,8 +41,8 @@ interface ConversationPanelProps {
   activeSummary: ChatSummary;
   currentUser: User;
   messages: Message[];
-  decryptedMessages: Array<Message & { plainText: string }>;
-  messageMap: Map<string, Message & { plainText: string }>;
+  decryptedMessages: Array<ReadableMessage>;
+  messageMap: Map<string, ReadableMessage>;
   replyTargetId: string | null;
   setReplyTargetId: (id: string | null) => void;
   seenByMessageId: string | null;
@@ -141,6 +144,19 @@ export default function ConversationPanel({
   onScreenshotAttempt,
   customWallpaper,
 }: ConversationPanelProps) {
+  const trust = chatId && activePeer ? e2ee.trustOf(chatId, activePeer.id) : null;
+  // "Private pattern" wallpaper: needs this chat's own security code (one-to-one chats only).
+  const [pattern, setPattern] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setPattern(null);
+    if (chatWallpaper === "private-pattern" && chatId && activePeer && e2ee.ready) {
+      e2ee.safetyCodeFor(chatId, activePeer.id).then((code) => live && code && setPattern(securityPattern(code)), () => undefined);
+    }
+    return () => {
+      live = false;
+    };
+  }, [chatWallpaper, chatId, activePeer?.id, e2ee.ready]);
   const [chatPanelView, setChatPanelView] = useState<"messages" | "profile">("messages");
   // Long chats render only the most recent messages; older ones load on request.
   const [visibleCount, setVisibleCount] = useState(MESSAGE_PAGE);
@@ -474,7 +490,7 @@ export default function ConversationPanel({
           {/* Messages Feed Container */}
           <div
             className={`chat-scroll-area wallpaper-${chatWallpaper}`}
-            style={customWallpaper ? { backgroundImage: `url(${customWallpaper})`, backgroundSize: "cover", backgroundPosition: "center" } : {}}
+            style={!customWallpaper && pattern ? { backgroundImage: pattern } : customWallpaper ? { backgroundImage: `url(${customWallpaper})`, backgroundSize: "cover", backgroundPosition: "center" } : {}}
           >
             {decryptedMessages.length === 0 ? (
               <div className="chat-empty-state">
@@ -529,41 +545,7 @@ export default function ConversationPanel({
                           {/* Media attachments */}
                           {m.attachmentUrl && (
                             <div className="attachment-content-box">
-                              {m.mimeType?.startsWith("audio/") ? (
-                                <audio className="attachment-audio" controls preload="metadata" src={resolveUrl(m.attachmentUrl)} aria-label="Voice message" />
-                              ) : m.mimeType?.startsWith("image/") ? (
-                                <a
-                                  href={resolveUrl(m.attachmentUrl)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="attachment-img-link"
-                                >
-                                  <img
-                                    className="attachment-img-render"
-                                    src={resolveUrl(m.attachmentUrl)}
-                                    alt={m.fileName ?? "image"}
-                                  />
-                                </a>
-                              ) : (
-                                <a
-                                  className="attachment-file-download"
-                                  href={resolveUrl(m.attachmentUrl)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  <div className="attachment-file-icon">📁</div>
-                                  <div className="attachment-file-details">
-                                    <span className="attachment-file-name">
-                                      {m.fileName ?? "Download File"}
-                                    </span>
-                                    {m.fileSize && (
-                                      <span className="attachment-file-size">
-                                        {Math.ceil(m.fileSize / 1024)} KB
-                                      </span>
-                                    )}
-                                  </div>
-                                </a>
-                              )}
+                              <SecureMedia message={m} secret={m.fileSecret} resolveUrl={resolveUrl} />
                             </div>
                           )}
 
@@ -617,6 +599,11 @@ export default function ConversationPanel({
 
                           {/* Bubble Footer details */}
                           <div className="bubble-footer-meta">
+                            {(m.protection === "legacy" || m.protection === "unverified") && (
+                              <span className="message-unprotected" title={m.protection === "legacy" ? "This message was not end-to-end encrypted, so the server could have read or changed it." : "The sender's device could not be confirmed."}>
+                                {m.protection === "legacy" ? "Not encrypted" : "Sender not confirmed"}
+                              </span>
+                            )}
                             <span className="message-timestamp">
                               {new Date(m.createdAt).toLocaleTimeString([], {
                                 hour: "2-digit",
@@ -711,6 +698,13 @@ export default function ConversationPanel({
               </div>
             )}
 
+            {(e2ee.alarm || (trust === "review" && activePeer)) && (
+              <div className="composer-blocked composer-security" role="alert">
+                <span>{e2ee.alarm ?? `${activePeer!.name} has a new device since you verified them. Messages are paused until you check it's really theirs.`}</span>
+                <button className="btn btn-secondary btn-xs" onClick={() => setChatPanelView("profile")}>Compare codes</button>
+                {!e2ee.alarm && chatId && <button className="btn btn-secondary btn-xs" onClick={() => void e2ee.setVerified(chatId, activePeer!.id, false)}>Continue without verifying</button>}
+              </div>
+            )}
             {isPeerBlocked && activePeer && (
               <div className="composer-blocked" role="status">
                 You blocked {activePeer.name}. You can't message or call each other.

@@ -7,7 +7,7 @@ interface ProfilePanelProps {
   currentUser: User;
   onSignOut: () => void;
   onDeleteAccount: () => Promise<void>;
-  onSaveProfile: (name: string, email: string, avatarFile: File | null) => Promise<void>;
+  onSaveProfile: (name: string, email: string, avatarFile: File | null, currentPassword?: string) => Promise<void>;
   backendReady: boolean;
   resolveUrl: (url?: string) => string;
 }
@@ -22,6 +22,8 @@ export default function ProfilePanel({
 }: ProfilePanelProps) {
   const [name, setName] = useState(currentUser.name);
   const [email, setEmail] = useState(currentUser.email ?? "");
+  const [password, setPassword] = useState("");
+  const emailChanged = email.trim().toLowerCase() !== (currentUser.email ?? "").toLowerCase() && !!email.trim();
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -30,6 +32,7 @@ export default function ProfilePanel({
   useEffect(() => {
     setName(currentUser.name);
     setEmail(currentUser.email ?? "");
+    setPassword("");
     setFile(null);
     setPreviewUrl(null);
   }, [currentUser]);
@@ -48,7 +51,7 @@ export default function ProfilePanel({
     if (!name.trim() || !backendReady) return;
     setLoading(true);
     try {
-      await onSaveProfile(name.trim(), email.trim(), file);
+      await onSaveProfile(name.trim(), email.trim(), file, emailChanged ? password : undefined);
       setFile(null);
       setPreviewUrl(null);
     } finally {
@@ -75,9 +78,9 @@ export default function ProfilePanel({
             className="btn btn-danger btn-sm btn-icon-label"
             onClick={handleDeleteAccount}
             disabled={isDeleting}
-            title="Permanently delete your account"
+            title="Deactivate your account"
           >
-            <TrashIcon size={14} /> {isDeleting ? "Deleting…" : "Delete Account"}
+            <TrashIcon size={14} /> {isDeleting ? "Deactivating…" : "Deactivate"}
           </button>
           <button className="btn btn-secondary btn-sm btn-icon-label" onClick={onSignOut}>
             <LogOutIcon size={14} /> Sign Out
@@ -137,6 +140,14 @@ export default function ProfilePanel({
                 placeholder="email@example.com"
               />
             </div>
+
+            {emailChanged && (
+              <div className="input-group">
+                <label htmlFor="email-password">Your password</label>
+                <input id="email-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+                <small className="help-text">Password-reset codes go to your email address, so changing it needs your password.</small>
+              </div>
+            )}
 
             <div className="input-group">
               <label>Phone Number</label>

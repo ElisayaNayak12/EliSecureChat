@@ -216,7 +216,7 @@ export default function SettingsPanel({
               <div className="setting-label-col">
                 <strong style={{ color: "var(--color-danger, #ef4444)" }}>Delete My Account</strong>
                 <span>
-                  Permanently erase your account, all messages, chats, and profile data. This cannot be undone.
+                  Signs you out everywhere and stops anyone messaging you. Your data stays on the server so an admin can restore the account.
                 </span>
               </div>
               <button
@@ -230,7 +230,7 @@ export default function SettingsPanel({
                   "Deleting…"
                 ) : (
                   <>
-                    <TrashIcon size={14} /> Delete Account
+                    <TrashIcon size={14} /> Deactivate account
                   </>
                 )}
               </button>

@@ -94,19 +94,27 @@ class DeviceKeys {
 
 /// A recipient device from the server's key directory.
 class PublicDevice {
-  const PublicDevice({required this.deviceId, required this.userId, required this.agreementKey, required this.signingKey, this.revoked = false});
+  const PublicDevice({required this.deviceId, required this.userId, required this.agreementKey, required this.signingKey, this.kemKey, this.revoked = false});
 
   final String deviceId;
   final String userId;
   final String agreementKey;
   final String signingKey;
+
+  /// Post-quantum key published by web devices. This app doesn't use it for encryption yet, but it is part of the
+  /// security code, so both sides must include it.
+  final String? kemKey;
   final bool revoked;
+
+  /// ALL public keys of the device (same text as the web's deviceFingerprint).
+  String get fingerprint => '$signingKey|$agreementKey|${kemKey ?? ''}';
 
   factory PublicDevice.fromJson(Map<String, dynamic> j) => PublicDevice(
         deviceId: j['deviceId'] as String,
         userId: j['userId'] as String,
         agreementKey: j['agreementKey'] as String,
         signingKey: j['signingKey'] as String,
+        kemKey: j['kemKey'] as String?,
         revoked: j['revoked'] == true,
       );
 }
@@ -245,11 +253,13 @@ DecryptResult decryptEnvelope({required Map<String, dynamic> envelope, required 
   }
 }
 
-/// 60-digit safety code (12 groups of 5), identical to the web's, from both users' device signing keys.
+/// 60-digit safety code (12 groups of 5), identical to the web's, from every key of both users' devices.
+/// [keysA] and [keysB] are [PublicDevice.fingerprint]s. Version 1 covered only signing keys, so a server could swap an
+/// encryption key without the code changing.
 String safetyCode({required String userA, required List<String> keysA, required String userB, required List<String> keysB}) {
   String part(String u, List<String> k) => '$u:${([...k]..sort()).join(',')}';
   final canonical = ([part(userA, keysA), part(userB, keysB)]..sort()).join('|');
-  final digest = SHA512Digest().process(Uint8List.fromList(utf8.encode('sc-safety-v1|$canonical')));
+  final digest = SHA512Digest().process(Uint8List.fromList(utf8.encode('sc-safety-v2|$canonical')));
   final groups = <String>[];
   for (var i = 0; i < 12; i++) {
     final n = _bytesToBigInt(digest.sublist(i * 5, i * 5 + 5));

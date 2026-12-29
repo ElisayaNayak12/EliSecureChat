@@ -16,8 +16,8 @@ before(async () => {
 after(() => t.close());
 
 const send = (token: string, senderId: string, text: string) =>
-  call(t.base, "POST", "/messages", { token, body: { chatId: chat, senderId, encryptedContent: text } });
-const texts = async (token: string) => (await call(t.base, "GET", `/messages/${chat}`, { token })).body.map((m: { encryptedContent: string }) => m.encryptedContent);
+  call(t.base, "POST", "/messages", { token, body: { chatId: chat, senderId, encryptedContent: `e2e1:{${text}` } });
+const texts = async (token: string) => (await call(t.base, "GET", `/messages/${chat}`, { token })).body.map((m: { encryptedContent: string }) => m.encryptedContent.slice(6));
 
 test("clearing a chat hides the history only for the person who cleared it", async () => {
   await send(aTok, a, "hello");

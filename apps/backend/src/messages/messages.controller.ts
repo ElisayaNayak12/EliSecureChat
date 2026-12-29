@@ -2,10 +2,9 @@ import { BadRequestException, Body, Controller, Get, Inject, Param, Patch, Post,
 import { CurrentUser, type AuthUser } from "../auth/decorators";
 
 const EDIT_WINDOW_MS = 15 * 60_000;
-/** Encrypted envelopes for large groups can be big, but not unbounded. */
-const MAX_CONTENT = 65536;
 import { randomUUID } from "crypto";
 import { InMemoryStore } from "../store/in-memory.store";
+import { contentProblem, ownsUpload } from "./message-rules";
 import { CreateDeleteRequestDto } from "./dto/create-delete-request.dto";
 import { EditMessageDto } from "./dto/edit-message.dto";
 import { MarkReadDto } from "./dto/mark-read.dto";
@@ -43,9 +42,10 @@ export class MessagesController {
 
   @Post()
   create(@Body() dto: SendMessageDto) {
-    if (typeof dto.encryptedContent !== "string" || !dto.encryptedContent || dto.encryptedContent.length > MAX_CONTENT) {
-      throw new BadRequestException("INVALID_CONTENT");
-    }
+    const problem = contentProblem(dto.encryptedContent);
+    if (problem) throw new BadRequestException(problem);
+    if (!this.store.chats.some((c) => c.id === dto.chatId)) throw new NotFoundException("CHAT_NOT_FOUND");
+    if (dto.attachmentUrl !== undefined && !ownsUpload(this.store, dto.senderId, dto.attachmentUrl)) throw new BadRequestException("INVALID_ATTACHMENT");
     if (this.store.isChatBlocked(dto.chatId, dto.senderId)) throw new ForbiddenException("BLOCKED");
     const message = {
       id: randomUUID(),
@@ -78,7 +78,8 @@ export class MessagesController {
     }
     // Only the sender may edit, only their own normal messages, and only within 15 minutes.
     if (message.senderId !== me.userId) throw new ForbiddenException("ONLY_SENDER_CAN_EDIT");
-    if (typeof dto.encryptedContent !== "string" || !dto.encryptedContent || dto.encryptedContent.length > MAX_CONTENT) throw new BadRequestException("INVALID_CONTENT");
+    const problem = contentProblem(dto.encryptedContent);
+    if (problem) throw new BadRequestException(problem);
     if (message.messageType === "SYSTEM") throw new ForbiddenException("CANNOT_EDIT_SYSTEM_MESSAGE");
     if (Date.now() - Date.parse(message.createdAt) > EDIT_WINDOW_MS) throw new ForbiddenException("EDIT_WINDOW_EXPIRED");
 

@@ -5,6 +5,25 @@ import type { INestApplication } from "@nestjs/common";
 import type { NextFunction, Request, Response } from "express";
 
 /**
+ * What the pages may load. Encryption keys live in the browser, so an injected script would be the worst case: only
+ * this app's own files may run. The two outside hosts serve the on-device AI models (data only, never scripts).
+ */
+const PAGE_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval' blob:",
+  "worker-src 'self' blob:",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "font-src 'self'",
+  "connect-src 'self' blob: data: https://storage.googleapis.com https://huggingface.co https://*.huggingface.co https://*.hf.co",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+/**
  * Production hosting on ONE server/domain: the backend also serves the built web app (at /) and the admin
  * console (at /admin/), so the secure refresh cookie works and only one thing needs hosting.
  *
@@ -17,6 +36,7 @@ export function serveFrontends(app: INestApplication) {
   const server = app.getHttpAdapter().getInstance() as express.Express;
   // Pages may use the camera/microphone (calls, voice messages, sign detection) - API responses still may not.
   const pageHeaders = (res: Response) => {
+    res.setHeader("Content-Security-Policy", PAGE_CSP);
     res.setHeader("Permissions-Policy", "camera=(self), microphone=(self), display-capture=(self), geolocation=()");
   };
   const mount = (urlBase: string, dirEnv: string | undefined, label: string) => {

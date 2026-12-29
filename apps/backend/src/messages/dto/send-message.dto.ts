@@ -9,7 +9,7 @@ export class SendMessageDto {
 
   @IsString()
   @MinLength(1)
-  @MaxLength(65536)
+  @MaxLength(262144)
   encryptedContent!: string;
 
   @IsString()

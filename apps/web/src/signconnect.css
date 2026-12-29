@@ -742,3 +742,20 @@
 .ts-alphabet-grid button.some { background: rgba(227, 194, 126, 0.25); }
 .ts-alphabet-grid button.done { background: var(--aura-active-fill); color: var(--aura-tile-700); }
 .ts-alphabet-grid button small { position: absolute; top: 2px; right: 4px; font: 700 9px/1 var(--aura-font-sans); color: var(--aura-ink-500); }
+
+/* --- end-to-end encryption: files, trust and warnings --- */
+.attachment-opening { display: inline-block; padding: 10px 12px; font-size: 13px; opacity: 0.75; }
+.attachment-opening-photo { min-width: 200px; min-height: 120px; display: grid; place-items: center; }
+.attachment-problem { padding: 10px 12px; font: inherit; font-size: 13px; color: inherit; background: none; border: 1px solid currentColor; border-radius: 10px; cursor: pointer; }
+button.attachment-file-download { width: 100%; font: inherit; color: inherit; text-align: left; border: 0; cursor: pointer; }
+.message-unprotected { padding: 0 6px; border-radius: 8px; font-size: 11px; font-weight: 600; background: #f6d9a8; color: #4a2f00; }
+.composer-security { flex-wrap: wrap; gap: 8px; background: #fbeccb; color: #3d2a00; }
+.composer-security .btn.btn-secondary { background: #3d2a00; color: #fff6e0; border-color: transparent; }
+.composer-security > span { flex: 1 1 260px; }
+.e2ee-code { padding: 14px; border-radius: 12px; background-size: 240px; }
+/* Fixed colours: these must stay readable in every design, light or dark. */
+.e2ee-info .e2ee-code code, .e2ee-info .e2ee-code > span { padding: 8px 10px; border-radius: 8px; background: #fffdf6; color: #17251c; }
+.e2ee-verified { font-weight: 600; color: #1f7a4d; }
+[data-theme="dark"] .e2ee-verified { color: #7fd6a6; }
+.e2ee-alarm { font-weight: 600; }
+.wallpaper-private-pattern { background-size: 240px; }

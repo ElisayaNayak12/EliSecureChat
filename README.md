@@ -14,7 +14,6 @@ This workspace is now fully runnable on desktop with:
 
 - Sign up
 - Sign in
-- Dev login (for quick testing)
 - User search
 - One-to-one chat creation
 - Realtime messaging (Socket.IO namespace `/chat`)
@@ -94,7 +93,7 @@ Backend runs on:
 1. In app header, switch to `Admin Web`.
 2. Login with default credentials:
    - username: `admin`
-   - password: `admin123`
+   - password: printed in the terminal when the server starts (or set `ADMIN_PASSWORD` in `apps/backend/.env`)
 3. Click `Refresh` and switch admin tabs to see:
    - all users
    - all chats
@@ -141,9 +140,13 @@ The mobile source in `apps/mobile/src` is ready to integrate into a React Native
 CLI project. It mirrors the same flows as the web app and includes placeholders
 for biometric and secure-screen native hooks.
 
-## Important Security Note
+## Security
 
-Current encryption is placeholder (base64 for demo/testing flow only). Before any
-production usage, replace it with proper end-to-end encryption (for example
-libsignal), keep private keys only on device secure storage, and add certificate
-pinning + device integrity checks.
+Messages, photos, files, voice notes and calls are end-to-end encrypted. What is protected, what the server can still see, and the known limits are in [docs/signconnect/SECURITY.md](docs/signconnect/SECURITY.md).
+
+This app has **not been independently audited**. Don't describe it as more secure than Signal, and don't rely on it where someone's safety is at stake.
+
+```bash
+npm test            # server and encryption tests
+npm run test:e2e    # real browsers, including a server that tries to cheat
+```

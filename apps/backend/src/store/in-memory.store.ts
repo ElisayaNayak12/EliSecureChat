@@ -1,6 +1,6 @@
 import { Injectable, OnModuleInit } from "@nestjs/common";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { v4 as uuidv4 } from "uuid";
 import { AdminSession, AIVerificationResult, CallRecord, DeviceKeyRecord, DeviceSession, PasswordResetCode, PendingRegistration, UploadRecord, Chat, Community, DatasetConsent, DatasetSample, DeleteRequest, Message, RecoveryRequest, SignModel, SignVideo, User, VocabularyEntry } from "./models";
@@ -27,7 +27,15 @@ export class InMemoryStore implements OnModuleInit {
   datasetSamples: DatasetSample[] = [];
   signModels: SignModel[] = [];
   readonly adminUsername = process.env.ADMIN_USERNAME ?? "admin";
-  readonly adminPasswordHash = this.hashPassword(process.env.ADMIN_PASSWORD ?? "admin123");
+  /** Without ADMIN_PASSWORD (development only) a random one is made for this run and printed by main.ts. */
+  readonly generatedAdminPassword = process.env.ADMIN_PASSWORD ? null : randomBytes(12).toString("base64url");
+  readonly adminPasswordHash = this.hashPassword(process.env.ADMIN_PASSWORD || this.generatedAdminPassword!);
+  /** Called whenever someone may have lost access (sign-out, suspension, deletion), so live sockets can be re-checked. */
+  readonly accessListeners = new Set<() => void>();
+
+  accessChanged() {
+    for (const listener of this.accessListeners) listener();
+  }
   readonly storeFilePath = (() => {
     if (process.env.STORE_FILE) {
       return resolve(process.cwd(), process.env.STORE_FILE);
@@ -171,6 +179,7 @@ export class InMemoryStore implements OnModuleInit {
     user.suspendedAt = new Date().toISOString();
     user.suspendedBy = suspendedBy;
     this.persist();
+    this.accessChanged();
     return true;
   }
 
@@ -219,8 +228,11 @@ export class InMemoryStore implements OnModuleInit {
 
     // Remove their recovery requests too
     this.recoveryRequests = this.recoveryRequests.filter((r) => r.userId !== userId);
+    this.sessions = this.sessions.filter((s) => s.userId !== userId);
+    this.deviceKeys = this.deviceKeys.filter((d) => d.userId !== userId);
 
     this.persist();
+    this.accessChanged();
   }
 
   /** Create a recovery request for a suspended user */
@@ -312,15 +324,33 @@ export class InMemoryStore implements OnModuleInit {
       datasetSamples: this.datasetSamples,
       signModels: this.signModels,
     };
-    writeFileSync(this.storeFilePath, JSON.stringify(payload, null, 2), "utf8");
+    // Write a new file, then swap it in: a crash or power cut can never leave half a file behind.
+    const next = `${this.storeFilePath}.${process.pid}.tmp`;
+    writeFileSync(next, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(next, this.storeFilePath);
+        return;
+      } catch (err) {
+        if (attempt >= 20) throw err; // Windows: antivirus or a backup tool can hold the file for a moment
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }
+    }
   }
 
   private load() {
     if (!existsSync(this.storeFilePath)) return;
-    try {
+    {
       const raw = readFileSync(this.storeFilePath, "utf8");
       if (!raw.trim()) return;
-      const parsed = JSON.parse(raw) as Partial<{
+      let data: unknown;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        // Starting empty would overwrite everyone's accounts and messages at the first save.
+        throw new Error(`The data file is damaged and was left untouched: ${this.storeFilePath}. Restore a backup, or move the file away to start empty.`);
+      }
+      const parsed = data as Partial<{
         users: User[];
         chats: Chat[];
         messages: Message[];
@@ -357,6 +387,7 @@ export class InMemoryStore implements OnModuleInit {
         suspendedBy: u.suspendedBy,
         preferences: u.preferences,
         blockedUserIds: Array.isArray(u.blockedUserIds) ? u.blockedUserIds : undefined,
+        contactIds: Array.isArray(u.contactIds) ? u.contactIds : undefined,
       }));
       this.chats = (parsed.chats ?? []).map((c) => ({
         id: c.id,
@@ -367,6 +398,7 @@ export class InMemoryStore implements OnModuleInit {
         pinnedBy: c.pinnedBy,
         pinnedAt: c.pinnedAt,
         createdAt: c.createdAt,
+        clearedAt: c.clearedAt,
       }));
       this.messages = (parsed.messages ?? []).map((m) => ({
         id: m.id,
@@ -414,8 +446,6 @@ export class InMemoryStore implements OnModuleInit {
       this.datasetSamples = Array.isArray(parsed.datasetSamples) ? parsed.datasetSamples : [];
       this.signModels = Array.isArray(parsed.signModels) ? parsed.signModels : [];
       this.persist();
-    } catch {
-      // Ignore corrupted store file.
     }
   }
 }

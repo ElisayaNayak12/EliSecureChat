@@ -90,6 +90,7 @@ export class AuthService {
       s.revokedAt = new Date().toISOString();
       s.revokedReason = reason;
       this.store.persist();
+      this.store.accessChanged();
     }
   }
 
@@ -101,6 +102,14 @@ export class AuthService {
       }
     }
     this.store.persist();
+    this.store.accessChanged();
+  }
+
+  /** Is this session still allowed in? Used to re-check sockets that connected earlier. */
+  isLive(userId: string, sessionId: string) {
+    const session = this.store.sessions.find((s) => s.id === sessionId && s.userId === userId);
+    const user = this.store.users.find((u) => u.id === userId);
+    return !!session && !session.revokedAt && (user?.status ?? "ACTIVE") === "ACTIVE" && !!user;
   }
 
   private revokeFamily(familyId: string, reason: string) {
@@ -111,6 +120,7 @@ export class AuthService {
       }
     }
     this.store.persist();
+    this.store.accessChanged();
   }
 
   activeSessions(userId: string) {

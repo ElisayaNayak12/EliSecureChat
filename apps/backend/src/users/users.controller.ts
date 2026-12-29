@@ -14,7 +14,9 @@ import {
   Patch,
   Post,
   Query,
+  UnauthorizedException,
 } from "@nestjs/common";
+import { ownsUpload } from "../messages/message-rules";
 import { InMemoryStore } from "../store/in-memory.store";
 import { UpdateProfileDto } from "./dto/update-profile.dto";
 import { PreferencesValidationError, applyPreferencesPatch, resolvePreferences } from "./preferences";
@@ -167,15 +169,22 @@ export class UsersController {
       throw new NotFoundException("USER_NOT_FOUND");
     }
 
-    if (dto.email && dto.email !== user.email) {
-      const existing = this.store.findUserByEmail(dto.email);
+    if (dto.avatarUrl && dto.avatarUrl !== user.avatarUrl && !ownsUpload(this.store, userId, dto.avatarUrl)) {
+      throw new BadRequestException("INVALID_AVATAR");
+    }
+    const email = dto.email?.trim();
+    if (email && email.toLowerCase() !== (user.email ?? "").toLowerCase()) {
+      // Password-reset codes go to this address, so a borrowed or stolen session must not be able to change it.
+      if (!this.store.verifyPassword(dto.currentPassword ?? "", user.passwordHash)) throw new UnauthorizedException("WRONG_PASSWORD");
+      const existing = this.store.findUserByEmail(email);
       if (existing && existing.id !== userId) {
         throw new ConflictException("EMAIL_ALREADY_REGISTERED");
       }
     }
 
+    if (email && email.toLowerCase() !== (user.email ?? "").toLowerCase()) user.emailVerified = false;
     user.name = dto.name?.trim() || user.name;
-    user.email = dto.email?.trim() || user.email;
+    user.email = email || user.email;
     user.avatarUrl = dto.avatarUrl?.trim() || user.avatarUrl;
     this.store.persist();
 

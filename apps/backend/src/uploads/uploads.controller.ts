@@ -32,6 +32,8 @@ const ALLOWED: Record<string, string[]> = {
   "image/jpeg": [".jpg", ".jpeg"], "image/png": [".png"], "image/webp": [".webp"], "image/gif": [".gif"],
   "video/mp4": [".mp4"], "video/webm": [".webm"], "video/quicktime": [".mov"],
   "audio/webm": [".webm", ".weba"], "audio/ogg": [".ogg", ".oga"], "audio/mpeg": [".mp3"], "audio/mp4": [".m4a", ".mp4"], "audio/wav": [".wav"],
+  // Encrypted by the sender's app before upload: the server can't tell what is inside.
+  "application/octet-stream": [".enc"],
   "application/pdf": [".pdf"], "text/plain": [".txt"],
   "application/zip": [".zip"],
   "application/msword": [".doc"], "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
@@ -75,6 +77,7 @@ export class UploadsController {
   )
   upload(@UploadedFile() file: Express.Multer.File | undefined, @CurrentUser() me: AuthUser) {
     if (!file) throw new BadRequestException("FILE_REQUIRED");
+    if (baseMime(file.mimetype) === "application/octet-stream" && !file.filename.endsWith(".enc")) throw new BadRequestException("File type not allowed.");
     this.store.uploads.push({ fileName: file.filename, ownerId: me.userId, mimeType: baseMime(file.mimetype), createdAt: new Date().toISOString() });
     this.store.persist();
     return { url: `/api/uploads/${file.filename}`, fileName: file.originalname.slice(0, 200), mimeType: baseMime(file.mimetype), fileSize: file.size };

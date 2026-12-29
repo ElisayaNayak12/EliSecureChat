@@ -2,6 +2,7 @@ import "reflect-metadata";
 import { existsSync, readFileSync } from "fs";
 import { resolve } from "path";
 import { NestFactory } from "@nestjs/core";
+import { InMemoryStore } from "./store/in-memory.store";
 import { AppModule } from "./app.module";
 import { configureApp } from "./app-setup";
 import { serveFrontends } from "./serve-frontends";
@@ -30,6 +31,10 @@ async function bootstrap() {
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);
   console.log(`Secure chat backend running on http://localhost:${port}`);
+  const store = app.get(InMemoryStore);
+  if (store.generatedAdminPassword && store.adminLoginEnabled) {
+    console.log(`Admin login for this run: ${store.adminUsername} / ${store.generatedAdminPassword} (set ADMIN_PASSWORD in apps/backend/.env to choose your own)`);
+  }
 }
 
 bootstrap();

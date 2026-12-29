@@ -295,7 +295,10 @@ export type DeviceKeyRecord = {
   userId: string;
   deviceId: string;
   agreementKey: string; // ECDH P-256 public key, raw, base64
-  signingKey: string; // ECDSA P-256 public key, raw, base64
+  signingKey: string;
+  /** Post-quantum (ML-KEM-768) public key and the device's signature over it. Missing on older devices and the phone app. */
+  kemKey?: string;
+  kemSig?: string; // ECDSA P-256 public key, raw, base64
   label: string;
   createdAt: string;
   lastSeenAt: string;

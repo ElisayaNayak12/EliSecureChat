@@ -98,10 +98,10 @@ export const api = {
     request<{ ok: boolean; blocked: string[] }>(`/users/${userId}/blocks`, { method: "POST", body: JSON.stringify({ targetId }) }),
   unblockUser: (userId: string, targetId: string) =>
     request<{ ok: boolean; blocked: string[] }>(`/users/${userId}/blocks/${targetId}`, { method: "DELETE" }),
-  registerDeviceKeys: (body: { deviceId: string; agreementKey: string; signingKey: string; label: string }) =>
+  registerDeviceKeys: (body: { deviceId: string; agreementKey: string; signingKey: string; kemKey?: string; kemSig?: string; label: string }) =>
     request<{ deviceId: string }>("/keys/devices", { method: "POST", body: JSON.stringify(body) }),
   chatDeviceKeys: (chatId: string) =>
-    request<{ userId: string; deviceId: string; agreementKey: string; signingKey: string; revoked: boolean }[]>(`/keys/chats/${chatId}`),
+    request<{ userId: string; deviceId: string; agreementKey: string; signingKey: string; kemKey?: string; kemSig?: string; revoked: boolean }[]>(`/keys/chats/${chatId}`),
   revokeSession: (id: string) => request<{ ok: boolean }>(`/auth/sessions/${id}`, { method: "DELETE" }),
   revokeOtherSessions: () => request<{ ok: boolean }>("/auth/sessions/revoke-others", { method: "POST" }),
   changePassword: (currentPassword: string, newPassword: string) =>
@@ -116,7 +116,7 @@ export const api = {
     request<User>(`/users/${userId}/contacts`, { method: "POST", body: JSON.stringify({ identifier }) }),
   removeContact: (userId: string, contactId: string) => request<{ ok: boolean }>(`/users/${userId}/contacts/${contactId}`, { method: "DELETE" }),
   getUser: (userId: string) => request<User>(`/users/${userId}`),
-  updateProfile: (userId: string, payload: { name?: string; email?: string; avatarUrl?: string }) =>
+  updateProfile: (userId: string, payload: { name?: string; email?: string; avatarUrl?: string; currentPassword?: string }) =>
     request<User>(`/users/${userId}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
@@ -156,10 +156,6 @@ export const api = {
     request<{ chatId: string; clearedMessages: number }>(`/chats/${chatId}/clear-history`, {
       method: "POST",
       body: JSON.stringify({ userId }),
-    }),
-  deleteChat: (chatId: string, userId: string) =>
-    request<{ chatId: string; deleted: boolean }>(`/chats/${chatId}?userId=${encodeURIComponent(userId)}`, {
-      method: "DELETE",
     }),
   listMessages: (chatId: string) => request<Message[]>(`/messages/${chatId}`),
   markRead: (chatId: string, userId: string, messageIds?: string[]) =>

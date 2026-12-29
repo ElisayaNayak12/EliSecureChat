@@ -14,6 +14,13 @@ void main() {
     expect(displayText(msg, now: DateTime(2027, 1, 2, 9)), '⏳ Happy new year!');
   });
 
+  test('encrypted files from the web app show a name or caption, never the key', () {
+    // {"key":"SECRETKEY","iv":"x","name":"beach.jpg","mime":"image/jpeg","size":3}
+    const head = '::file:eyJrZXkiOiJTRUNSRVRLRVkiLCJpdiI6IngiLCJuYW1lIjoiYmVhY2guanBnIiwibWltZSI6ImltYWdlL2pwZWciLCJzaXplIjozfQ==::';
+    expect(displayText(head), '📎 beach.jpg');
+    expect(displayText('${head}Our holiday'), 'Our holiday');
+  });
+
   test('ordinary messages are unchanged', () {
     expect(displayText('See you at 8'), 'See you at 8');
   });

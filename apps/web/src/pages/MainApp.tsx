@@ -25,7 +25,7 @@ import ConversationPanel from "./ConversationPanel";
 import TranslatorPanel from "./TranslatorPanel";
 import { e2ee } from "../e2ee/e2ee";
 import { HandIcon } from "../components/Icons";
-import type { ChatSummary, Community, DeleteRequest, Message, User, PreferencesPatch, UserPreferences } from "../types";
+import type { ChatSummary, Community, DeleteRequest, Message, ReadableMessage, User, PreferencesPatch, UserPreferences } from "../types";
 
 type UserTab = "chats" | "contacts" | "communities" | "translator" | "settings" | "profile";
 
@@ -53,8 +53,8 @@ interface MainAppProps {
   contacts: User[];
   communities: Community[];
   messages: Message[];
-  decryptedMessages: Array<Message & { plainText: string }>;
-  messageMap: Map<string, Message & { plainText: string }>;
+  decryptedMessages: Array<ReadableMessage>;
+  messageMap: Map<string, ReadableMessage>;
   replyTargetId: string | null;
   setReplyTargetId: (id: string | null) => void;
   seenByMessageId: string | null;
@@ -81,7 +81,7 @@ interface MainAppProps {
   onStartChat: (peer: User) => void;
   onOpenChat: (summary: ChatSummary) => void;
   onCreateCommunity: (name: string, desc: string, privacy: "PUBLIC" | "PRIVATE") => Promise<void>;
-  onSaveProfile: (name: string, email: string, avatarFile: File | null) => Promise<void>;
+  onSaveProfile: (name: string, email: string, avatarFile: File | null, currentPassword?: string) => Promise<void>;
   onSignOut: () => void;
   onDeleteAccount: () => Promise<void>;
   onRefreshSummaries: () => void;

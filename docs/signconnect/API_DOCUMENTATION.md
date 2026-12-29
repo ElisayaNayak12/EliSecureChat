@@ -167,8 +167,8 @@ All events use acknowledgements (`{ ok: boolean, error?: string }`).
 | `call:invite` | `{ chatId, media: "VIDEO" \| "AUDIO" }` | 1:1 chats only. Errors: `CHAT_NOT_FOUND`, `GROUP_CALLS_NOT_SUPPORTED`, `PEER_OFFLINE`, `BUSY` |
 | `call:accept` | `{ callId }` | Callee only, while ringing |
 | `call:decline` / `call:end` | `{ callId }` | Either participant |
-| `call:signal` | `{ callId, data }` where `data` = `{type:"offer"\|"answer", sdp}` or `{type:"ice", candidate}` | Only while ACTIVE; relayed to the peer |
-| `call:translation` | `{ callId, payload }`, see below | Only while ACTIVE; text produced on the sender's device |
+| `call:signal` | `{ callId, data }` where `data` = `{type:"offer"\|"answer", sealed}` or `{type:"ice", candidate}` | Only while ACTIVE; `sealed` is an end-to-end encrypted envelope the server cannot read |
+| `call:assist` | `{ callId }` | Only while ACTIVE; marks in the history that captions or sign assistance were used |
 
 | Server → client | Payload |
 |---|---|
@@ -176,7 +176,6 @@ All events use acknowledgements (`{ ok: boolean, error?: string }`).
 | `call:accepted` | `{ callId }` |
 | `call:ended` | `{ callId, status, reason }`. Reasons: `HANGUP`, `DECLINED`, `NO_ANSWER`, `CANCELLED`, `DISCONNECTED`, `ANSWERED_ELSEWHERE` |
 | `call:signal` | `{ callId, from, data }` |
-| `call:translation` | `{ callId, from, payload, at }` |
 
 Translation payload: `{ source: "speech"|"sign"|"typed", text (1–500), final, confidence: 0..1|null, gloss?: string[], language, engine, corrected? }`.
 Ring timeout: `CALL_RING_TIMEOUT_MS` (default 45 s).

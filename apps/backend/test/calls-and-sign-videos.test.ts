@@ -1,12 +1,12 @@
 /**
- * Integration: authenticated Socket.IO (calls, translation relay, impersonation attempts),
+ * Integration: authenticated Socket.IO (calls, impersonation attempts),
  * the human sign-video library and call history.
  */
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { io, type Socket } from "socket.io-client";
 import { lookupSignVideo, normalizePhrase } from "../src/sign-videos/sign-video-rules";
-import { parseSignal, parseTranslation } from "../src/websocket/call-payloads";
+import { parseSignal } from "../src/websocket/call-payloads";
 import type { SignVideo } from "../src/store/models";
 import { bootApp, call, type TestApp } from "./helpers";
 
@@ -54,20 +54,12 @@ function next<T = any>(s: Socket, event: string, timeoutMs = 2000): Promise<T> {
 /* ---------------- pure payload rules ---------------- */
 
 test("parseSignal accepts offers/answers/ICE and rejects junk", () => {
-  assert.deepEqual(parseSignal({ type: "offer", sdp: "v=0" }), { type: "offer", sdp: "v=0" });
+  assert.deepEqual(parseSignal({ type: "offer", sealed: "e2e1:{}" }), { type: "offer", sealed: "e2e1:{}" });
+  assert.equal(parseSignal({ type: "offer", sdp: "v=0" }), null, "a readable offer would let the server tamper with the call");
   assert.equal(parseSignal({ type: "ice", candidate: { candidate: "candidate:1", sdpMid: "0", sdpMLineIndex: 0 } })?.type, "ice");
-  assert.equal(parseSignal({ type: "offer", sdp: "" }), null);
+  assert.equal(parseSignal({ type: "offer", sealed: "" }), null);
   assert.equal(parseSignal({ type: "hack" }), null);
   assert.equal(parseSignal("x"), null);
-});
-
-test("parseTranslation enforces source, length, confidence range and engine", () => {
-  const ok = parseTranslation({ source: "sign", text: " Hello ", final: true, confidence: 0.91234, language: "en-IN", engine: "personal-dtw", gloss: ["HELLO"] });
-  assert.equal(ok?.text, "Hello");
-  assert.equal(ok?.confidence, 0.912);
-  assert.equal(parseTranslation({ source: "sign", text: "x", final: true, confidence: 1.5, language: "en", engine: "e" }), null);
-  assert.equal(parseTranslation({ source: "magic", text: "x", final: true, confidence: null, language: "en", engine: "e" }), null);
-  assert.equal(parseTranslation({ source: "typed", text: "x".repeat(501), final: true, confidence: null, language: "en", engine: "e" }), null);
 });
 
 /* ---------------- socket authentication ---------------- */
@@ -85,7 +77,7 @@ test("sockets without a valid token are disconnected", async () => {
 
 test("a connected user cannot act as someone else or touch other people's chats", async () => {
   const c = await connectAs(carol);
-  const asBob = await c.emitWithAck("send_message", { chatId, senderId: bob, encryptedContent: "x" });
+  const asBob = await c.emitWithAck("send_message", { chatId, senderId: bob, encryptedContent: 'e2e1:{"v":1}' });
   assert.equal(asBob.ok, false);
   const intoTheirChat = await c.emitWithAck("join_chat", { chatId });
   assert.equal(intoTheirChat.error, "NOT_A_CHAT_MEMBER");
@@ -104,7 +96,7 @@ test("revoking a session stops that access token from connecting", async () => {
 
 /* ---------------- signalling ---------------- */
 
-test("full call: invite -> accept -> SDP/ICE relay -> translation relay -> hangup, recorded in history", async () => {
+test("full call: invite -> accept -> sealed SDP/ICE relay -> hangup, recorded in history", async () => {
   const a = await connectAs(alice);
   const b = await connectAs(bob);
 
@@ -114,39 +106,22 @@ test("full call: invite -> accept -> SDP/ICE relay -> translation relay -> hangu
   const ring = await incoming;
   assert.equal(ring.from.id, alice);
 
-  assert.equal((await a.emitWithAck("call:signal", { callId: inv.callId, data: { type: "offer", sdp: "v=0" } })).error, "CALL_NOT_ACTIVE");
+  assert.equal((await a.emitWithAck("call:signal", { callId: inv.callId, data: { type: "offer", sealed: "e2e1:{}" } })).error, "CALL_NOT_ACTIVE");
   const accepted = next(a, "call:accepted");
   assert.equal((await b.emitWithAck("call:accept", { callId: inv.callId })).ok, true);
   await accepted;
 
   const offer = next(b, "call:signal");
-  assert.equal((await a.emitWithAck("call:signal", { callId: inv.callId, data: { type: "offer", sdp: "v=0 offer" } })).ok, true);
-  assert.deepEqual((await offer).data, { type: "offer", sdp: "v=0 offer" });
+  assert.equal((await a.emitWithAck("call:signal", { callId: inv.callId, data: { type: "offer", sealed: 'e2e1:{"o":1}' } })).ok, true);
+  assert.deepEqual((await offer).data, { type: "offer", sealed: 'e2e1:{"o":1}' });
 
   const ice = next(a, "call:signal");
   await b.emitWithAck("call:signal", { callId: inv.callId, data: { type: "ice", candidate: { candidate: "candidate:9", sdpMid: "0", sdpMLineIndex: 0 } } });
   assert.equal((await ice).data.candidate.candidate, "candidate:9");
 
-  const tr = next(a, "call:translation");
-  await b.emitWithAck("call:translation", {
-    callId: inv.callId,
-    payload: { source: "sign", text: "Thank you", final: true, confidence: 0.82, language: "en-IN", engine: "personal-dtw", gloss: ["THANK-YOU"] },
-  });
-  const got = await tr;
-  assert.equal(got.payload.text, "Thank you");
-  assert.equal(got.from, bob);
-
-  // Each side shares its sign language so the other can show matching signs / previews.
-  const prof = next(a, "call:profile");
-  assert.equal((await b.emitWithAck("call:profile", { callId: inv.callId, profile: { signLanguage: "isl" } })).ok, true);
-  assert.deepEqual((await prof).profile, { signLanguage: "isl" });
-  assert.equal((await b.emitWithAck("call:profile", { callId: inv.callId, profile: { signLanguage: "klingon" } })).error, "INVALID_PROFILE");
-  // Call mode (e.g. both Deaf) and medical mode are shared with the other side; unknown values are refused.
-  const prof2 = next(a, "call:profile");
-  assert.equal((await b.emitWithAck("call:profile", { callId: inv.callId, profile: { signLanguage: "asl", mode: "deaf-deaf", medical: true } })).ok, true);
-  assert.deepEqual((await prof2).profile, { signLanguage: "asl", mode: "deaf-deaf", medical: true });
-  assert.equal((await b.emitWithAck("call:profile", { callId: inv.callId, profile: { signLanguage: "asl", mode: "party" } })).error, "INVALID_PROFILE");
-  assert.equal((await b.emitWithAck("call:profile", { callId: "not-a-call", profile: { signLanguage: null } })).error, "CALL_NOT_ACTIVE");
+  // What was said or signed never passes through the server: it only learns that assistance was used.
+  assert.equal((await b.emitWithAck("call:assist", { callId: inv.callId })).ok, true);
+  assert.equal((await b.emitWithAck("call:assist", { callId: "not-a-call" })).error, "CALL_NOT_ACTIVE");
 
   const ended = next(b, "call:ended");
   assert.equal((await a.emitWithAck("call:end", { callId: inv.callId })).ok, true);
@@ -258,7 +233,7 @@ test("blocked users cannot message or call over the socket", async () => {
   try {
     const a = await connectAs(alice);
     await connectAs(bob);
-    assert.equal((await a.emitWithAck("send_message", { chatId, senderId: alice, encryptedContent: "aGk=" })).error, "BLOCKED");
+    assert.equal((await a.emitWithAck("send_message", { chatId, senderId: alice, encryptedContent: 'e2e1:{"v":1}' })).error, "BLOCKED");
     assert.equal((await a.emitWithAck("call:invite", { chatId, media: "VIDEO" })).error, "BLOCKED");
   } finally {
     t.store.users.find((u) => u.id === bob)!.blockedUserIds = [];

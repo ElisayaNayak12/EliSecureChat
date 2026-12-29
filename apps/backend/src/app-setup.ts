@@ -10,13 +10,26 @@ export function allowedOrigins() {
 }
 
 /** Paths that are attractive for guessing/abuse get a much smaller budget than normal traffic. */
-const SENSITIVE = /^\/(api\/)?auth\/(sign-in|sign-up(\/(start|resend|verify))?|refresh|password-reset\/(request|confirm)|admin\/sign-in)$/;
+const SENSITIVE = /^\/(api\/)?auth\/(sign-in|sign-up(\/(start|resend|verify))?|refresh|change-password|password-reset\/(request|confirm)|admin\/sign-in)$/;
+
+/** Express also routes "/Auth/Sign-In/" to "/auth/sign-in", so limits must be looked up the same way. */
+const normalPath = (path: string) => path.toLowerCase().replace(/\/{2,}/g, "/").replace(/(.)\/+$/, "$1");
+
+/**
+ * Express reads the text "1" as an IP address and then trusts no proxy at all, so every visitor appeared to come from
+ * the proxy and shared one rate limit. It needs the number of proxies.
+ */
+export function trustProxySetting(value: string | undefined): number | string | false {
+  if (!value) return false;
+  if (value === "true") return 1;
+  return /^\d+$/.test(value) ? Number(value) : value;
+}
 
 /** Shared by main.ts and the tests so both run with identical settings. */
 export function configureApp(app: INestApplication) {
   const express = app as NestExpressApplication;
   // Behind a reverse proxy (production), trust X-Forwarded-For for client IPs.
-  if (process.env.TRUST_PROXY) express.set("trust proxy", process.env.TRUST_PROXY);
+  express.set("trust proxy", trustProxySetting(process.env.TRUST_PROXY));
 
   const origins = allowedOrigins();
   app.enableCors({
@@ -44,7 +57,8 @@ export function configureApp(app: INestApplication) {
   const sensitive = new RateLimiter(Number(process.env.AUTH_RATE_LIMIT_PER_MIN ?? 20), 60_000);
   express.use((req: Request, res: Response, next: NextFunction) => {
     const ip = req.ip ?? req.socket.remoteAddress ?? "unknown";
-    const wait = SENSITIVE.test(req.path) ? sensitive.check(`${ip}:${req.path}`) : general.check(ip);
+    const path = normalPath(req.path);
+    const wait = SENSITIVE.test(path) ? sensitive.check(`${ip}:${path}`) : general.check(ip);
     if (wait > 0) {
       res.setHeader("Retry-After", String(Math.ceil(wait / 1000)));
       res.status(429).json({ statusCode: 429, message: "TOO_MANY_REQUESTS" });

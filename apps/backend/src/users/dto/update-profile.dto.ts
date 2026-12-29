@@ -13,4 +13,9 @@ export class UpdateProfileDto {
   @IsString()
   @IsOptional()
   avatarUrl?: string;
+
+  /** Needed only when the email address changes. */
+  @IsString()
+  @IsOptional()
+  currentPassword?: string;
 }

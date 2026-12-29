@@ -1,6 +1,6 @@
 /**
  * App designs (Settings > Appearance): 5 designs x light/dark, an optional accent colour, bubble style and
- * 10 chat wallpapers. Applied as attributes on <html>; themes.css maps them to the AURA colour tokens.
+ * 11 chat wallpapers. Applied as attributes on <html>; themes.css maps them to the AURA colour tokens.
  * The backend preferences are the source of truth; localStorage is only a render cache so the right look
  * shows before sign-in finishes.
  */
@@ -33,6 +33,7 @@ export const WALLPAPERS: { id: WallpaperId; name: string }[] = [
   { id: "indigo-mesh", name: "Indigo mesh" },
   { id: "rose-silk", name: "Rose silk" },
   { id: "minimal", name: "Minimal" },
+  { id: "private-pattern", name: "Private pattern" },
 ];
 
 export const DEFAULT_APPEARANCE: Appearance = { design: "verdant", accent: null, wallpaper: "botanical", bubbles: "rounded" };

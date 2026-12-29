@@ -15,6 +15,8 @@ import Avatar from "./components/Avatar";
 import { LockIcon } from "./components/Icons";
 import BrandSplash from "./components/BrandSplash";
 import ScreenShield from "./components/ScreenShield";
+import { encryptFile, fileText, withoutMetadata } from "./e2ee/files";
+import { forgetOpenedFiles } from "./e2ee/SecureMedia";
 import { CallManager, type CallSnapshot } from "./call/CallManager";
 import CallScreen from "./call/CallScreen";
 
@@ -51,6 +53,9 @@ function fingerprint(value: unknown): string {
   return JSON.stringify(value, (k, v) => (k === "encryptedContent" && typeof v === "string" ? `${v.length}:${v.slice(-24)}` : v));
 }
 
+/** The server accepts 25 MB; encryption adds a few bytes. */
+const MAX_FILE_BYTES = 24 * 1024 * 1024;
+
 export function App() {
   const [userTab, setUserTab] = useState<UserTab>("chats");
   const [status, setStatus] = useState("Ready");
@@ -60,7 +65,7 @@ export function App() {
 
   // Call states
   // Real WebRTC calls (SignConnect Phase 3/8)
-  const callManager = useMemo(() => new CallManager(socket), []);
+  const callManager = useMemo(() => new CallManager(socket, e2ee), []);
 
   const [name, setName] = useState("User One");
   const [phone, setPhone] = useState("9000000001");
@@ -116,7 +121,12 @@ export function App() {
     [summaries, activeChatId],
   );
   const decryptedMessages = useMemo(
-    () => messages.map((m) => ({ ...m, plainText: e2ee.view(m.encryptedContent).text })),
+    () =>
+      messages.map((m) => {
+        const { text, file, state } = e2ee.view(m.encryptedContent);
+        // For encrypted files the real name, type and size are inside the message; the server only has placeholders.
+        return { ...m, plainText: text, protection: state, ...(file ? { fileSecret: file, fileName: file.name, mimeType: file.mime, fileSize: file.size } : {}) };
+      }),
     // e2eeVersion: recompute when background decryption finishes, not only when the message list changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [messages, e2eeVersion],
@@ -189,6 +199,7 @@ export function App() {
   useEffect(() => {
     if (!currentUser) {
       e2ee.reset();
+      forgetOpenedFiles();
       return;
     }
     setE2eeError(null);
@@ -825,27 +836,23 @@ export function App() {
     };
     let encrypted = "";
     try {
-      if (text) encrypted = await seal(text);
+      if (text && !file) encrypted = await seal(text);
     } catch (err) {
       setStatus(`Message not sent: ${(err as Error).message}`);
       return;
     }
     let messageType: Message["messageType"] = "TEXT";
-    let attachment:
-      | {
-          url: string;
-          fileName: string;
-          mimeType: string;
-          fileSize: number;
-        }
-      | undefined;
+    let attachmentUrl: string | undefined;
 
     if (file) {
       setIsSendingAttachment(true);
       try {
-        attachment = await api.uploadFile(file);
-        messageType = attachment.mimeType.startsWith("image/") ? "IMAGE" : attachment.mimeType.startsWith("audio/") ? "AUDIO" : "FILE";
-        if (!text) encrypted = await seal(messageType === "AUDIO" ? "🎤 Voice message" : `[Attachment] ${attachment.fileName}`);
+        if (file.size > MAX_FILE_BYTES) throw new Error("Files can be up to 24 MB.");
+        const clean = await withoutMetadata(file);
+        const { sealed, secret } = await encryptFile(new Uint8Array(await clean.arrayBuffer()), { name: clean.name, mime: clean.type || "application/octet-stream" });
+        encrypted = await seal(fileText(secret, text)); // before uploading: if it can't be sealed, nothing leaves this device
+        attachmentUrl = (await api.uploadFile(new File([sealed], "file.enc", { type: "application/octet-stream" }))).url;
+        messageType = "FILE";
       } catch (err) {
         setStatus(`Not sent: ${(err as Error).message}`);
         return;
@@ -865,10 +872,7 @@ export function App() {
         encryptedContent: encrypted,
         messageType,
         replyToMessageId: replyTargetId ?? undefined,
-        attachmentUrl: attachment?.url,
-        fileName: attachment?.fileName,
-        mimeType: attachment?.mimeType,
-        fileSize: attachment?.fileSize,
+        attachmentUrl,
       });
     } catch {
       ack = undefined; // socket timeout: fall back to HTTP below
@@ -879,6 +883,8 @@ export function App() {
         BLOCKED: "one of you has blocked the other",
         NOT_A_CHAT_MEMBER: "you are not a member of this chat",
         INVALID_CONTENT: "the message is too large",
+        NOT_ENCRYPTED: "it wasn't encrypted. Reload the page and try again",
+        INVALID_ATTACHMENT: "the file didn't upload correctly. Attach it again",
         NOT_AUTHENTICATED: "your session expired, please sign in again",
       };
       setStatus(`Message not sent: ${why[ack.error ?? ""] ?? ack.error ?? "refused by the server"}.`);
@@ -891,10 +897,7 @@ export function App() {
         encryptedContent: encrypted,
         messageType,
         replyToMessageId: replyTargetId ?? undefined,
-        attachmentUrl: attachment?.url,
-        fileName: attachment?.fileName,
-        mimeType: attachment?.mimeType,
-        fileSize: attachment?.fileSize,
+        attachmentUrl,
       });
     }
     if (!voiceFile && !richText) {
@@ -1014,26 +1017,27 @@ export function App() {
     await refreshCommunities();
   }
 
-  async function saveProfile(profileNameVal: string, profileEmailVal: string, avatarFile: File | null) {
+  async function saveProfile(profileNameVal: string, profileEmailVal: string, avatarFile: File | null, currentPassword?: string) {
     if (!ensureBackend()) return;
     if (!currentUser) return;
     setIsSavingProfile(true);
     try {
       let avatarUrl = currentUser.avatarUrl;
       if (avatarFile) {
-        const upload = await api.uploadFile(avatarFile);
+        const upload = await api.uploadFile(await withoutMetadata(avatarFile));
         avatarUrl = upload.url;
       }
       const updated = await api.updateProfile(currentUser.id, {
         name: profileNameVal.trim() || currentUser.name,
         email: profileEmailVal.trim() || undefined,
         avatarUrl,
+        currentPassword,
       });
       setCurrentUser(updated);
       setStatus("Profile updated");
       await refreshSummaries(updated.id);
     } catch (err) {
-      setStatus(`Profile update failed: ${(err as Error).message}`);
+      setStatus(`Profile update failed: ${/WRONG_PASSWORD/.test((err as Error).message) ? "that password isn't right" : extractApiError(err)}`);
     } finally {
       setIsSavingProfile(false);
     }
@@ -1092,13 +1096,13 @@ The messages will be removed from your screen only. ${peerName} will still have 
     if (!currentUser) return;
     if (!ensureBackend()) return;
     const confirmed = window.confirm(
-      "⚠️ Permanently delete your account?\n\nThis will:\n• Delete all your messages and chats\n• Remove you from all communities\n• Erase your profile completely\n\nThis action CANNOT be undone."
+      "Deactivate your account?\n\nYou'll be signed out everywhere and nobody can message you. Your data stays on the server so an admin can restore the account if you ask. To have it erased for good, ask an admin."
     );
     if (!confirmed) return;
     try {
       await api.deleteAccount(currentUser.id);
       signOutUser();
-      setStatus("Account permanently deleted.");
+      setStatus("Account deactivated.");
     } catch (err) {
       setStatus(`Delete account failed: ${(err as Error).message}`);
     }

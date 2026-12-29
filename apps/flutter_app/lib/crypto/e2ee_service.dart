@@ -8,6 +8,12 @@ import '../api/api_client.dart';
 import '../models.dart';
 import 'envelope.dart';
 
+/// The server sent different keys for a device this phone already knows.
+class SwappedKeysError implements Exception {
+  @override
+  String toString() => 'The server sent different encryption keys for a device you already know. Nothing was sent. Contact the person another way.';
+}
+
 class MissingKeysError implements Exception {
   MissingKeysError(this.userIds);
   final List<String> userIds;
@@ -81,6 +87,7 @@ class E2eeService extends ChangeNotifier {
     _retired = const [];
     _results.clear();
     _chatDevices.clear();
+    _pins = null;
     notifyListeners();
   }
 
@@ -94,8 +101,32 @@ class E2eeService extends ChangeNotifier {
     final hit = _chatDevices[chatId];
     if (hit != null && DateTime.now().difference(hit.at) < maxAge) return hit.devices;
     final list = ((await api.get('/keys/chats/$chatId')) as List).map((e) => PublicDevice.fromJson(e as Map<String, dynamic>)).toList();
+    await _checkPins(list);
     _chatDevices[chatId] = (at: DateTime.now(), devices: list);
     return list;
+  }
+
+  Map<String, String>? _pins; // deviceId -> fingerprint
+  String get _pinKey => 'sc_e2ee_pins_$_userId';
+
+  /// Remembers every device's keys and refuses the whole list if a known device's keys changed (same rule as the web).
+  Future<void> _checkPins(List<PublicDevice> devices) async {
+    final keys = _keys;
+    if (keys == null || _userId == null) return;
+    final pins = _pins ??= Map<String, String>.from(jsonDecode(await _storage.read(key: _pinKey) ?? '{}') as Map);
+    var changed = false;
+    for (final d in devices) {
+      if (d.deviceId == keys.deviceId && (d.signingKey != keys.signingKey || d.agreementKey != keys.agreementKey)) throw SwappedKeysError();
+      final id = '${d.userId}/${d.deviceId}';
+      final pin = pins[id];
+      if (pin == d.fingerprint) continue;
+      // A web device from before post-quantum support may add that key once.
+      final addsKem = pin == '${d.signingKey}|${d.agreementKey}|';
+      if (pin != null && !addsKem) throw SwappedKeysError();
+      pins[id] = d.fingerprint;
+      changed = true;
+    }
+    if (changed) await _storage.write(key: _pinKey, value: jsonEncode(pins));
   }
 
   /// Encrypts for every active device of every member (never falls back to plaintext).
@@ -164,7 +195,7 @@ class E2eeService extends ChangeNotifier {
     final me = _userId;
     if (me == null) return null;
     final devices = await devicesFor(chatId, maxAge: Duration.zero);
-    List<String> keysOf(String uid) => devices.where((d) => d.userId == uid && !d.revoked).map((d) => d.signingKey).toList();
+    List<String> keysOf(String uid) => devices.where((d) => d.userId == uid && !d.revoked).map((d) => d.fingerprint).toList();
     final a = keysOf(me), b = keysOf(peerId);
     return _safety(me, a, peerId, b);
   }
