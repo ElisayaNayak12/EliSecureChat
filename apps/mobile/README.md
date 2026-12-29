@@ -1,19 +1,5 @@
-# Mobile Starter Source
+# Mobile (v1 sketch)
 
-This folder contains React Native screen/component starter files.
+This React Native code is from version 1. It uses base64 instead of encryption and calls endpoints that no longer exist, so it does not work with the current server.
 
-To run mobile:
-
-1. Create a React Native CLI app.
-2. Copy `src/*` from this folder into the RN app `src/`.
-3. Install dependencies:
-   - `socket.io-client`
-   - `react-native-biometrics` (for real biometric flow)
-4. Wire `App.tsx` as app entry.
-
-Security TODO before release:
-
-- Integrate Android `FLAG_SECURE` native module
-- Replace placeholder encryption with libsignal implementation
-- Store private keys only in secure hardware-backed keystore
-
+For phones, use the web app: open it over HTTPS and choose "Add to Home screen". A native app should reuse `packages/crypto`.

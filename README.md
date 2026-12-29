@@ -1,147 +1,60 @@
-# EliSecureChat App (Runnable Full Stack)
+# EliSecureChat
 
-This workspace is now fully runnable on desktop with:
+A private messenger. Messages, files and calls are encrypted on your device, and the server only ever holds ciphertext, which it deletes once it's delivered. No phone number needed.
 
-- React web client (`apps/web`) for complete end-to-end testing
-- NestJS backend (`apps/backend`) with REST + Socket.IO
-- React Native mobile starter source (`apps/mobile`)
-- Shared package (`packages/shared`)
-- Master prompt/document files
+> **Not audited yet.** The design follows Signal's published specifications, but no outside cryptographer has reviewed this code. Don't rely on it where someone's safety is at stake until that has happened. See [docs/SECURITY.md](docs/SECURITY.md).
 
-## What Works Right Now
+## Run it
 
-- Sign up
-- Sign in
-- Dev login (for quick testing)
-- User search
-- One-to-one chat creation
-- Realtime messaging (Socket.IO namespace `/chat`)
-- Typing indicator (realtime)
-- Online/offline presence updates
-- Delivery receipts (`sent` / `delivered` / `read`)
-- Read receipts
-- Chat summaries with unread counts
-- Chat list online/last-seen status
-- File and image attachments (up to 25MB)
-- Reply messages
-- Emoji reactions
-- Pin and unpin messages
-- Seen-by details (delivered/read users)
-- Profile picture upload and profile update (settings tab)
-- Mobile-optimized chat workflow with list/chat split behavior
-- Message edit
-- Delete request + approval flow
-- Community creation/listing
-- Persistent in-memory store snapshot to `apps/backend/data/store.json`
-- Admin web mode with protected admin login, overview, users, chats, messages, communities, and delete requests
-
-## Project Structure
-
-- `apps/backend` - API + websocket gateway + in-memory runtime store
-- `apps/web` - runnable frontend client
-- `apps/mobile` - React Native starter source for Android app implementation
-- `packages/shared` - common types
-- `AI_PROMPTS.md` - all-in-one coding prompt
-
-## Run The Complete App
-
-1. Install all dependencies:
+Needs Node.js 22.13 or newer.
 
 ```bash
 npm install
-```
-
-2. Start backend + web together:
-
-```bash
 npm run dev
 ```
 
-Important: do not run only `npm run web:dev` if you want chat/auth to work.
-If backend is down, UI now shows:
-`Backend: offline (run npm run dev)`.
+| | |
+|---|---|
+| Chat app | http://localhost:5173 |
+| Admin | http://localhost:5174 (the login is printed in the terminal) |
 
-3. Open web app:
+To try it alone, open the chat app in a normal window and a private window, create two accounts, and message one from the other by username.
 
-`http://localhost:5173`
+**Production:** `npm run build`, then `npm start`. One process serves the API and the chat app on port 3000. Put it behind HTTPS: browsers refuse to do encryption on plain `http://` addresses other than localhost. Settings are in [`apps/backend/.env.example`](apps/backend/.env.example).
 
-Backend runs on:
-
-`http://localhost:3000`
-
-## Test With Two Users (Telegram-Style Flow)
-
-1. Open `http://localhost:5173` in normal browser window.
-2. Open the same URL in Incognito/Private window.
-3. In window 1, sign up user 1 (`9000000001`, password `secret123`).
-4. In window 2, sign up user 2 (`9000000002`, password `secret123`).
-5. In window 1, search user 2 and click `Chat`.
-6. In window 2, click `Refresh` in chats and open the same chat.
-7. Send messages from both windows and verify realtime updates.
-8. Verify typing indicator: start typing in one window and watch the other.
-9. Verify unread badge in chat list updates when other user sends message.
-10. Verify delivery/read states on sender bubbles (`sent`, `delivered`, `read`).
-11. Click `Attach` to send an image/file and verify it appears on both sides.
-12. Verify read receipts after opening the chat on the second user side.
-13. Try edit message, delete request, and approve from the other user.
-14. Use `Reply`, `Pin`, `Seen By`, and emoji reaction actions on message bubbles.
-15. Go to `Security` tab and upload profile image, then verify avatar appears in chat/search lists.
-
-## Admin Web App
-
-1. In app header, switch to `Admin Web`.
-2. Login with default credentials:
-   - username: `admin`
-   - password: `admin123`
-3. Click `Refresh` and switch admin tabs to see:
-   - all users
-   - all chats
-   - all messages
-   - all communities
-   - all delete requests
-
-You can change admin credentials via backend env values in:
-`apps/backend/.env.example`
-
-## Build Checks
+**Calls across different networks** need a STUN/TURN server. Set it when building the web app:
 
 ```bash
-npm run backend:build
-npm run web:build
+VITE_ICE_SERVERS='[{"urls":"turn:turn.example.com","username":"u","credential":"p"}]' npm run web:build
 ```
 
-## Smoke Test
+Without one, calls work on the same computer or local network.
 
-Run a one-command backend runtime verification:
+## Test it
 
 ```bash
-npm run smoke:test
+npm test           # cryptography and server rules
+npm run test:e2e   # real browsers: chat, files, voice, video, groups, second device, passcode
 ```
 
-The smoke test runs against an isolated backend port (`3302`) so it does not conflict with local dev sessions.
+## What's in it
 
-## Automated Two-User Realtime Test
+- One-to-one and group chats (up to 64 people), replies, reactions, edits, pins, search, drafts, archive
+- Photos (location data removed), files up to 50 MB, voice messages, voice and video calls
+- Disappearing messages, and erasing a chat for both people when both agree
+- Message requests: strangers can't tell whether you've read them until you accept
+- Up to 6 devices per account, each approved with your recovery key
+- Security numbers to compare, a chat pattern drawn from them, and a warning if anyone's key changes
+- Passcode lock that encrypts everything stored on the device
+- Light and dark themes, phone and desktop layouts, installable from the browser
 
-This script starts backend, creates two users, verifies typing/presence/message flow,
-checks delivery + read receipts, verifies reply + reaction + pin/unpin metadata,
-uploads a file, and verifies attachment persistence.
+## Where things are
 
-```bash
-npm run backend:build
-npm run realtime:test
-```
-
-The realtime test runs against an isolated backend port (`3301`) to avoid collisions with `npm run dev`.
-
-## Mobile
-
-The mobile source in `apps/mobile/src` is ready to integrate into a React Native
-CLI project. It mirrors the same flows as the web app and includes placeholders
-for biometric and secure-screen native hooks.
-
-## Important Security Note
-
-Current encryption is placeholder (base64 for demo/testing flow only). Before any
-production usage, replace it with proper end-to-end encryption (for example
-libsignal), keep private keys only on device secure storage, and add certificate
-pinning + device integrity checks.
+| Path | What it does |
+|---|---|
+| `packages/crypto` | All cryptography, with its tests |
+| `apps/backend` | NestJS and SQLite: accounts, public keys, encrypted relay |
+| `apps/web` | React app. `src/lib/engine.ts` owns keys and messages |
+| `apps/admin` | Accounts, suspensions and review requests. It can't show messages |
+| `apps/mobile` | Old React Native sketch from v1. **It doesn't work with this server** |
+| `docs` | [Security design](docs/SECURITY.md), [competitor research and roadmap](docs/PRODUCT.md) |

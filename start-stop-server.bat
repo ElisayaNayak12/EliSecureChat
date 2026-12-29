@@ -1,63 +1,30 @@
 @echo off
-title ELiSecureChat Service Controller
-cls
-echo ===================================================
-echo             ELiSecureChat Controller           
-echo ===================================================
+setlocal
+title EliSecureChat
+cd /d "%~dp0"
 echo.
-echo Checking port 3000 status...
-netstat -ano | findstr :3000 > nul
-if %errorlevel% equ 0 (
-    echo [STATUS] ELiSecureChat Backend is currently RUNNING.
-    echo.
-    echo 1. Stop ELiSecureChat Services
-    echo 2. Restart ELiSecureChat Services
-    echo 3. Exit
-    echo.
-    set /p choice="Select an option (1-3): "
-    if "%choice%"=="1" goto stop
-    if "%choice%"=="2" goto restart
-    if "%choice%"=="3" exit
-) else (
-    echo [STATUS] ELiSecureChat Services are currently STOPPED.
-    echo.
-    echo 1. Start ELiSecureChat Services
-    echo 2. Exit
-    echo.
-    set /p choice="Select an option (1-2): "
-    if "%choice%"=="1" goto start
-    if "%choice%"=="2" exit
-)
+echo   1. Start (web app, server, admin)
+echo   2. Stop
+echo   3. Exit
+echo.
+set /p choice="Choose 1-3: "
+if "%choice%"=="1" goto start
+if "%choice%"=="2" goto stop
+exit /b
 
 :start
+start "EliSecureChat" cmd /k "npm run dev"
 echo.
-echo Starting backend, web frontend and admin panel...
-start cmd /k "npm run dev"
-echo.
-echo Services launched!
-echo - Backend: http://localhost:3000
-echo - User Chat App: http://localhost:5173
-echo - Admin Panel: http://localhost:5174
-echo.
+echo   Chat app:  http://localhost:5173
+echo   Admin:     http://localhost:5174  (the login is printed in the server window)
 pause
-exit
+exit /b
 
 :stop
-echo.
-echo Stopping all ELiSecureChat Node.js processes...
-taskkill /f /im node.exe > nul 2>&1
-echo Services stopped successfully.
-echo.
+rem Stops only what is listening on this app's own ports. Other Node.js programs keep running.
+for %%P in (3000 5173 5174) do (
+  for /f "tokens=5" %%I in ('netstat -ano ^| findstr /r /c:":%%P .*LISTENING"') do taskkill /f /t /pid %%I >nul 2>&1
+)
+echo Stopped.
 pause
-exit
-
-:restart
-echo.
-echo Restarting services...
-taskkill /f /im node.exe > nul 2>&1
-timeout /t 2 > nul
-start cmd /k "npm run dev"
-echo Services restarted successfully.
-echo.
-pause
-exit
+exit /b

@@ -1,0 +1,9 @@
+{
+  "name": "EliSecureChat",
+  "short_name": "EliSecure",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1b2a52",
+  "theme_color": "#1b2a52",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
